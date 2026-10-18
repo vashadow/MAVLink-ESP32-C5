@@ -1,0 +1,33 @@
+menu "MAVLink bridge"
+config BRIDGE_SSID
+    string "Router SSID"
+    default ""
+config BRIDGE_PASSWORD
+    string "Router password"
+    default ""
+config BRIDGE_BAND
+    int "Wi-Fi band (0 automatic, 2 for 2.4 GHz, 5 for 5 GHz)"
+    default 2
+config BRIDGE_BAUD
+    int "Flight controller UART baud"
+    range 9600 921600
+    default 115200
+config BRIDGE_LOCAL_PORT
+    int "UDP receive port (Skybrush broadcast default)"
+    range 1024 65535
+    default 14555
+config BRIDGE_GCS_IP
+    string "Primary ground station IPv4 address"
+    default "192.168.1.100"
+config BRIDGE_GCS_PORT
+    int "Primary ground station UDP port"
+    range 1024 65535
+    default 14550
+config BRIDGE_SECONDARY_IP
+    string "Secondary ground station IPv4 address (empty disables)"
+    default ""
+config BRIDGE_SECONDARY_PORT
+    int "Secondary UDP port (use a distinct port for apps on one PC)"
+    range 1024 65535
+    default 14551
+endmenu
