@@ -36,8 +36,8 @@ No project license has been selected yet.
 - Version 0.3 on-device OTA checks: unauthorized/invalid/corrupt/truncated and
   interrupted uploads rejected; successful Wi-Fi installation, settings retention,
   continuing UART traffic, reset-triggered rollback and 120-second timeout rollback
-  passed. Final installation used the authenticated API. Browser file-picker upload
-  remains a manual check (automation did not attach a file).
+  passed. Final installation used the authenticated API. Operator subsequently verified browser file-picker upload, firmware confirmation
+  and resumed telemetry in both Mission Planner and Skybrush.
 - Wi-Fi outage recovery, range, multi-drone traffic, and flight
   operation have not yet been validated. A C5 reset is not a router-outage test.
 - Version 0.2 web checks: authenticated status/configuration, secret redaction,
@@ -226,3 +226,16 @@ python tools/check_ota.py --host <bridge-IP> --key-file <private-key-file> --ima
 The reset test enters the ROM loader with esptool and restarts from flash; a bare USB
 RTS pulse is not a reliable reset on this board. `--rollback-only --reset-port COM14`
 repeats just that test. It requires esptool in the selected Python environment.
+
+### Module management UI (0.3.1)
+
+Status, Settings and Advanced tabs separate diagnostics, connection settings and
+maintenance. Connection/firmware status and operation messages remain visible across
+tabs; status polling and OTA confirmation continue in the background. Advanced includes
+password changes, OTA uploads, recovery instructions and **Reboot telemetry module**.
+The authenticated, empty-body `POST /api/reboot` restarts only the ESP32 after two seconds;
+settings are retained. Use maintenance operations disarmed on the bench. The bridge does
+not send aircraft commands. Aircraft testing and control belong in a future gateway.
+
+0.3.1 bench validation: tab selection and arrow-key navigation, authenticated browser
+module reboot and automatic reconnection, preserved network settings and UART traffic.

@@ -133,6 +133,18 @@ static void restart_task(void *arg)
     esp_restart();
 }
 
+static esp_err_t reboot_module(httpd_req_t *req)
+{
+    headers(req);
+    if (!authorized(req)) return ESP_OK;
+    if (reboot_pending || req->content_len != 0)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Reboot pending or unexpected request body");
+    reboot_pending = true;
+    esp_err_t result = httpd_resp_sendstr(req, "Telemetry module restarting in two seconds.");
+    if (xTaskCreate(restart_task, "restart", 2048, NULL, 2, NULL) != pdPASS) esp_restart();
+    return result;
+}
+
 static esp_err_t upload_firmware(httpd_req_t *req)
 {
     headers(req);
@@ -245,6 +257,7 @@ void settings_web_start(void)
         {.uri="/api/settings", .method=HTTP_POST, .handler=save_settings},
         {.uri="/api/access-key", .method=HTTP_POST, .handler=change_access_key},
         {.uri="/api/firmware", .method=HTTP_POST, .handler=upload_firmware},
+        {.uri="/api/reboot", .method=HTTP_POST, .handler=reboot_module},
     };
     for (size_t i = 0; i < sizeof(routes)/sizeof(routes[0]); i++)
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));

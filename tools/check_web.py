@@ -30,9 +30,10 @@ def main():
         assert code == 200, (path, code)
         return json.loads(body)
 
-    for method, path in [("GET", "/api/settings"), ("GET", "/api/status"), ("POST", "/api/settings"), ("POST", "/api/access-key")]:
+    for method, path in [("GET", "/api/settings"), ("GET", "/api/status"), ("POST", "/api/settings"), ("POST", "/api/access-key"), ("POST", "/api/reboot")]:
         assert request(method, path, token="wrong")[0] == 401
     print("PASS: settings, status, and save reject invalid access keys")
+    assert request("POST", "/api/reboot", {})[0] == 400
     config = get("/api/settings")
     assert "password" not in config and "access_key" not in config
     assert 8 <= len(key) <= 63
