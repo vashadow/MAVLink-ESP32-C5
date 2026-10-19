@@ -13,9 +13,11 @@ def main():
     parser.add_argument('--key-file', type=Path, required=True)
     args = parser.parse_args()
     original = args.key_file.read_text().strip()
-    trial = secrets.token_hex(16)
+    parser_key = secrets.token_hex(4)
+    trial = "Bench test! " + secrets.token_hex(25) + "X"
+    assert len(trial) == 63
     backup = args.key_file.with_name('rotation-trial-key.txt')
-    backup.write_text(trial)  # Physical USB can also retrieve the active key if interrupted.
+    backup.write_text(parser_key + '\n' + trial)  # Physical USB can also retrieve the active key if interrupted.
 
     def request(token, method='GET', body=None):
         conn = http.client.HTTPConnection(args.host, timeout=5)
@@ -50,14 +52,18 @@ def main():
     assert code == 200
     config = json.loads(body)
     try:
-        assert rotate(original, trial) == config
+        assert rotate(original, parser_key) == config
+        assert request(original)[0] == 401
+        assert rotate(parser_key, trial) == config
         assert request(original)[0] == 401
         print('PASS: new key persisted after restart; old key rejected; settings retained')
     finally:
         # Try the trial key even when the initial response was lost after persistence.
-        code, _ = request(trial)
-        if code == 200:
-            assert rotate(trial, original) == config
+        for candidate in (trial, parser_key):
+            code, _ = request(candidate)
+            if code == 200:
+                assert rotate(candidate, original) == config
+                break
         else:
             assert wait_for(original) == config
         assert request(trial)[0] == 401

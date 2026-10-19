@@ -35,7 +35,7 @@ def main():
     print("PASS: settings, status, and save reject invalid access keys")
     config = get("/api/settings")
     assert "password" not in config and "access_key" not in config
-    assert len(key) == 32
+    assert 8 <= len(key) <= 63
     print("PASS: settings response omits password and access key")
     status = get("/api/status")
     assert status["connected"] and not status["recovery"]
@@ -53,7 +53,11 @@ def main():
     assert get("/api/settings") == config
     print("PASS: invalid settings rejected without changing active settings")
     for body in [{}, {"new_key": "short", "confirm_key": "short"},
-                 {"new_key": "g" * 32, "confirm_key": "g" * 32},
+                 {"new_key": "g" * 64, "confirm_key": "g" * 64},
+                 {"new_key": " leading", "confirm_key": " leading"},
+                 {"new_key": "trailing ", "confirm_key": "trailing "},
+                 {"new_key": "bad\npassword", "confirm_key": "bad\npassword"},
+                 {"new_key": "nonascii\u00e9", "confirm_key": "nonascii\u00e9"},
                  {"new_key": "a" * 32, "confirm_key": "b" * 32},
                  {"new_key": key, "confirm_key": key}]:
         assert request("POST", "/api/access-key", body)[0] == 400

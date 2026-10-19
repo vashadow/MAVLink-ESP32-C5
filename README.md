@@ -84,7 +84,7 @@ not cryptographic authentication. Use a trusted WPA2/WPA3 network.
 
 ## Browser configuration (0.2)
 
-Open `http://<bridge-IP>/` and enter the device's 32-character access key.
+Open `http://<bridge-IP>/` and enter the device's password (or its initial generated access key).
 The key is printed at boot on the physical USB console. Send `key` followed by
 Enter at any time to retrieve it again. On this development machine a private
 copy may be kept in ignored `build/private-logs/device-access-key.txt`.
@@ -173,7 +173,10 @@ Server interoperability must also be checked against the installed Skybrush vers
 ### Changing the device access key
 
 After connecting to the web UI with the current key, use **Change device access key**.
-Enter and confirm a new, case-sensitive 32-character hexadecimal key (0-9, a-f, A-F).
+Enter and confirm a new, case-sensitive password of 8-63 printable ASCII characters. Internal spaces and
+punctuation are supported; leading/trailing spaces and non-ASCII characters are rejected
+for compatibility with HTTP headers and recovery Wi-Fi. Existing generated keys still work.
+Use the Show password buttons to check entered values.
 Save it somewhere private first. Applying it restarts the bridge and interrupts telemetry;
 perform this only on the bench. The new key becomes both the web access key and recovery
 Wi-Fi password after restart. Router credentials and telemetry settings are retained.

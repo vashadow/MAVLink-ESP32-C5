@@ -25,14 +25,15 @@ static void headers(httpd_req_t *req)
 
 static bool authorized(httpd_req_t *req)
 {
-    char key[33] = {0};
-    if (httpd_req_get_hdr_value_len(req, "X-Bridge-Key") != 32 ||
+    char key[64] = {0};
+    size_t length = httpd_req_get_hdr_value_len(req, "X-Bridge-Key");
+    if (length < 8 || length > 63 ||
         httpd_req_get_hdr_value_str(req, "X-Bridge-Key", key, sizeof(key)) != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Access key required");
         return false;
     }
-    unsigned diff = 0;
-    for (int i = 0; i < 32; i++) diff |= key[i] ^ settings_access_key()[i];
+    unsigned diff = length ^ strlen(settings_access_key());
+    for (int i = 0; i < 63; i++) diff |= key[i] ^ settings_access_key()[i];
     if (diff) httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Invalid access key");
     return diff == 0;
 }
@@ -145,17 +146,17 @@ static esp_err_t change_access_key(httpd_req_t *req)
         offset += got;
     }
     cJSON *j = cJSON_Parse(body);
-    char next[33], confirmation[33];
+    char next[64], confirmation[64];
     bool ok = cJSON_IsObject(j) && string_field(j, "new_key", next, sizeof(next)) &&
         string_field(j, "confirm_key", confirmation, sizeof(confirmation)) &&
         !strcmp(next, confirmation);
     cJSON_Delete(j);
-    if (!ok) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Keys must match and contain 32 hexadecimal characters");
+    if (!ok) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Passwords must match and contain 8-63 characters");
     if (!strcmp(next, settings_access_key()))
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Choose a different key");
     esp_err_t saved = settings_save_access_key(next);
     if (saved == ESP_ERR_INVALID_ARG)
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Use exactly 32 hexadecimal characters (0-9, a-f, A-F)");
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Use 8-63 printable ASCII characters, without leading or trailing spaces");
     if (saved != ESP_OK) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save key");
     reboot_pending = true;
     esp_err_t result = httpd_resp_sendstr(req, "Key saved. Restarting in two seconds. Use the new key after restart.");

@@ -29,6 +29,7 @@ const char *settings_validate(const bridge_settings_t *settings);
 void settings_init(void);
 esp_err_t settings_save(const bridge_settings_t *settings);
 const char *settings_access_key(void);
+bool settings_valid_access_key(const char *key);
 esp_err_t settings_save_access_key(const char *key);
 void bridge_get_stats(bridge_stats_t *stats);
 bool bridge_in_recovery(void);

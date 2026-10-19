@@ -10,7 +10,18 @@
 #include "nvs.h"
 
 bridge_settings_t bridge_settings;
-static char access_key[33];
+static char access_key[64];
+
+bool settings_valid_access_key(const char *key)
+{
+    if (!key) return false;
+    size_t length = strlen(key);
+    if (length < 8 || length > 63 || key[0] == ' ' || key[length-1] == ' ') return false;
+    for (size_t i = 0; i < length; i++)
+        if ((unsigned char)key[i] < 32 || (unsigned char)key[i] > 126) return false;
+    return true;
+}
+
 
 static bool valid_ip(const char *text, bool optional)
 {
@@ -81,7 +92,7 @@ void settings_init(void)
     }
     size = sizeof(access_key);
     result = nvs_get_str(handle, "access_key", access_key, &size);
-    if (result != ESP_OK || strlen(access_key) != 32) {
+    if (result != ESP_OK || !settings_valid_access_key(access_key)) {
         uint8_t random[16];
         bootloader_random_enable();
         esp_fill_random(random, sizeof(random));
@@ -101,10 +112,7 @@ const char *settings_access_key(void) { return access_key; }
 // Keep the active key immutable until reboot, including for recovery Wi-Fi.
 esp_err_t settings_save_access_key(const char *key)
 {
-    if (!key || strlen(key) != 32) return ESP_ERR_INVALID_ARG;
-    for (int i = 0; i < 32; i++)
-        if (!((key[i] >= '0' && key[i] <= '9') || (key[i] >= 'a' && key[i] <= 'f') ||
-              (key[i] >= 'A' && key[i] <= 'F'))) return ESP_ERR_INVALID_ARG;
+    if (!settings_valid_access_key(key)) return ESP_ERR_INVALID_ARG;
     nvs_handle_t handle;
     esp_err_t result = nvs_open("bridge", NVS_READWRITE, &handle);
     if (result != ESP_OK) return result;
