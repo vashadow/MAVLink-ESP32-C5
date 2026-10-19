@@ -97,3 +97,19 @@ void settings_init(void)
 }
 
 const char *settings_access_key(void) { return access_key; }
+
+// Keep the active key immutable until reboot, including for recovery Wi-Fi.
+esp_err_t settings_save_access_key(const char *key)
+{
+    if (!key || strlen(key) != 32) return ESP_ERR_INVALID_ARG;
+    for (int i = 0; i < 32; i++)
+        if (!((key[i] >= '0' && key[i] <= '9') || (key[i] >= 'a' && key[i] <= 'f') ||
+              (key[i] >= 'A' && key[i] <= 'F'))) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t handle;
+    esp_err_t result = nvs_open("bridge", NVS_READWRITE, &handle);
+    if (result != ESP_OK) return result;
+    result = nvs_set_str(handle, "access_key", key);
+    if (result == ESP_OK) result = nvs_commit(handle);
+    nvs_close(handle);
+    return result;
+}

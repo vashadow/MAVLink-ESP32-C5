@@ -169,3 +169,13 @@ and the matching baud rate; do not alter unrelated serial ports.
 - https://github.com/skybrush-io/skybrush-server
 
 Server interoperability must also be checked against the installed Skybrush version.
+
+### Changing the device access key
+
+After connecting to the web UI with the current key, use **Change device access key**.
+Enter and confirm a new, case-sensitive 32-character hexadecimal key (0-9, a-f, A-F).
+Save it somewhere private first. Applying it restarts the bridge and interrupts telemetry;
+perform this only on the bench. The new key becomes both the web access key and recovery
+Wi-Fi password after restart. Router credentials and telemetry settings are retained.
+The authenticated `POST /api/access-key` endpoint accepts `new_key` and `confirm_key`.
+If forgotten, retrieve the active key through the physical USB console using `key`.

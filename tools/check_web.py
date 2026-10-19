@@ -30,7 +30,7 @@ def main():
         assert code == 200, (path, code)
         return json.loads(body)
 
-    for method, path in [("GET", "/api/settings"), ("GET", "/api/status"), ("POST", "/api/settings")]:
+    for method, path in [("GET", "/api/settings"), ("GET", "/api/status"), ("POST", "/api/settings"), ("POST", "/api/access-key")]:
         assert request(method, path, token="wrong")[0] == 401
     print("PASS: settings, status, and save reject invalid access keys")
     config = get("/api/settings")
@@ -52,6 +52,13 @@ def main():
         assert request("POST", "/api/settings", invalid)[0] == 400, field
     assert get("/api/settings") == config
     print("PASS: invalid settings rejected without changing active settings")
+    for body in [{}, {"new_key": "short", "confirm_key": "short"},
+                 {"new_key": "g" * 32, "confirm_key": "g" * 32},
+                 {"new_key": "a" * 32, "confirm_key": "b" * 32},
+                 {"new_key": key, "confirm_key": key}]:
+        assert request("POST", "/api/access-key", body)[0] == 400
+    assert get("/api/settings") == config
+    print("PASS: invalid or unchanged replacement keys rejected; current login retained")
     if not args.exercise_save:
         return
 

@@ -128,6 +128,42 @@ static void restart_task(void *arg)
     esp_restart();
 }
 
+static esp_err_t change_access_key(httpd_req_t *req)
+{
+    headers(req);
+    if (!authorized(req)) return ESP_OK;
+    if (reboot_pending) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Reboot already pending");
+    char type[48];
+    if (httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type)) != ESP_OK ||
+        strcmp(type, "application/json") || req->content_len <= 0 || req->content_len > 256)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON request");
+    char body[257] = {0};
+    int offset = 0;
+    while (offset < req->content_len) {
+        int got = httpd_req_recv(req, body + offset, req->content_len - offset);
+        if (got <= 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Incomplete request");
+        offset += got;
+    }
+    cJSON *j = cJSON_Parse(body);
+    char next[33], confirmation[33];
+    bool ok = cJSON_IsObject(j) && string_field(j, "new_key", next, sizeof(next)) &&
+        string_field(j, "confirm_key", confirmation, sizeof(confirmation)) &&
+        !strcmp(next, confirmation);
+    cJSON_Delete(j);
+    if (!ok) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Keys must match and contain 32 hexadecimal characters");
+    if (!strcmp(next, settings_access_key()))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Choose a different key");
+    esp_err_t saved = settings_save_access_key(next);
+    if (saved == ESP_ERR_INVALID_ARG)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Use exactly 32 hexadecimal characters (0-9, a-f, A-F)");
+    if (saved != ESP_OK) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save key");
+    reboot_pending = true;
+    esp_err_t result = httpd_resp_sendstr(req, "Key saved. Restarting in two seconds. Use the new key after restart.");
+    if (xTaskCreate(restart_task, "restart", 2048, NULL, 2, NULL) != pdPASS)
+        esp_restart(); // A persisted key must become active before another change is accepted.
+    return result;
+}
+
 static esp_err_t save_settings(httpd_req_t *req)
 {
     headers(req);
@@ -188,6 +224,7 @@ void settings_web_start(void)
         {.uri="/api/settings", .method=HTTP_GET, .handler=get_settings},
         {.uri="/api/status", .method=HTTP_GET, .handler=get_status},
         {.uri="/api/settings", .method=HTTP_POST, .handler=save_settings},
+        {.uri="/api/access-key", .method=HTTP_POST, .handler=change_access_key},
     };
     for (size_t i = 0; i < sizeof(routes)/sizeof(routes[0]); i++)
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));
