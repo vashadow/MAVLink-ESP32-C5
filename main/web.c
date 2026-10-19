@@ -1,3 +1,5 @@
+#include "ota.h"
+#include "esp_ota_ops.h"
 #include "settings.h"
 #include <math.h>
 #include <stdio.h>
@@ -102,6 +104,8 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddNumberToObject(j, "udp_rx_packets", stats.udp_rx);
     cJSON_AddNumberToObject(j, "udp_tx_packets", stats.udp_tx);
     cJSON_AddNumberToObject(j, "udp_tx_errors", stats.udp_tx_errors);
+    bridge_ota_note_status();
+    bridge_ota_status(j);
     cJSON_AddBoolToObject(j, "reboot_pending", reboot_pending);
     return send_json(req, j);
 }
@@ -127,6 +131,20 @@ static void restart_task(void *arg)
 {
     vTaskDelay(pdMS_TO_TICKS(2000));
     esp_restart();
+}
+
+static esp_err_t upload_firmware(httpd_req_t *req)
+{
+    headers(req);
+    if (!authorized(req)) return ESP_OK;
+    if (reboot_pending) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Reboot already pending");
+    esp_err_t result = bridge_ota_upload(req);
+    // Only successful upload selects a different boot partition.
+    if (esp_ota_get_boot_partition() != esp_ota_get_running_partition()) {
+        reboot_pending = true;
+        if (xTaskCreate(restart_task, "restart", 2048, NULL, 2, NULL) != pdPASS) esp_restart();
+    }
+    return result;
 }
 
 static esp_err_t change_access_key(httpd_req_t *req)
@@ -226,6 +244,7 @@ void settings_web_start(void)
         {.uri="/api/status", .method=HTTP_GET, .handler=get_status},
         {.uri="/api/settings", .method=HTTP_POST, .handler=save_settings},
         {.uri="/api/access-key", .method=HTTP_POST, .handler=change_access_key},
+        {.uri="/api/firmware", .method=HTTP_POST, .handler=upload_firmware},
     };
     for (size_t i = 0; i < sizeof(routes)/sizeof(routes[0]); i++)
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));

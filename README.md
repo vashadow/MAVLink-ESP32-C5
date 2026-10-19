@@ -7,8 +7,8 @@ Pixhawk running Skybrush ArduCopter, and a router-connected ground station.
 
 **Experimental bench firmware; not flight-qualified.** Built with ESP-IDF 6.1.
 Pixhawk communication has been verified with Mission Planner and Skybrush.
-Version 0.2 adds web configuration and persistent settings. The custom partition
-table reserves a 2 MiB application slot while retaining NVS at its existing address.
+Version 0.3 adds authenticated Wi-Fi firmware updates and rollback. The partition
+table retains NVS and the 2 MiB factory app and adds two 2 MiB OTA slots.
 Local sdkconfig contains private bench Wi-Fi settings and must remain ignored.
 Defaults select 8 MiB flash and USB Serial/JTAG logging for the XIAO C5.
 On-board crystal selection remains ESP-IDF automatic detection (the tested board
@@ -33,15 +33,19 @@ No project license has been selected yet.
 - Simultaneous clients on the same PC: Skybrush UDP 14550 and Mission Planner
   UDP 14551. Operator confirmed live telemetry and successful parameter requests
   from both with the C5 on 5 GHz and UART at 115200 baud.
+- Version 0.3 on-device OTA checks: unauthorized/invalid/corrupt/truncated and
+  interrupted uploads rejected; successful Wi-Fi installation, settings retention,
+  continuing UART traffic, reset-triggered rollback and 120-second timeout rollback
+  passed. Final installation used the authenticated API. Browser file-picker upload
+  remains a manual check (automation did not attach a file).
 - Wi-Fi outage recovery, range, multi-drone traffic, and flight
   operation have not yet been validated. A C5 reset is not a router-outage test.
 - Version 0.2 web checks: authenticated status/configuration, secret redaction,
   invalid-input rejection, changed-port persistence after reboot, and restoration
   all passed on-device. Browser form and live counters inspected.
-- BOOT-button recovery disconnected station mode without a reported exception;
-  reset restored saved 5 GHz settings and passed the API checks again. Joining the
-  recovery SSID and configuring through its AP interface remains a manual test,
-  as does the automatic 30-second no-router fallback.
+- Operator verified a changed device password, BOOT-button recovery Wi-Fi login,
+  web access, password restoration and telemetry recovery in both ground stations.
+  Automatic 30-second no-router fallback remains untested.
 
 Implemented: Wi-Fi station mode with DHCP, selectable band, connection retries,
 UART1, two fixed UDP destinations, authenticated web configuration, NVS settings,
@@ -51,7 +55,7 @@ Build-time Wi-Fi settings seed NVS only when no valid saved configuration exists
 They remain embedded in that binary; keep sdkconfig, NVS backups, keys, and binaries private.
 
 Not implemented: dynamic endpoint discovery, MAVLink bridge status messages,
-OTA, fleet tooling, power control, or independent radio failover. UDP is unreliable;
+fleet tooling, power control, or independent radio failover. UDP is unreliable;
 traffic during an outage is not retained. Oversized UDP datagrams can be truncated;
 senders must limit datagrams to 2048 bytes. Queue overflow instrumentation and
 robustness testing are required before operational use.
@@ -101,7 +105,7 @@ settings unless NVS is erased; later menuconfig changes do not override them.
 
 The web interface uses HTTP plus a device key, not HTTPS. Use it only on a trusted
 local bench network. It is not a flight-control authority or an armed-state
-interlock: save only while disarmed, propellers removed. No OTA is implemented.
+interlock: save only while disarmed, propellers removed. Firmware uploads also require bench-only operation.
 
 ### Recovery
 
@@ -182,3 +186,43 @@ perform this only on the bench. The new key becomes both the web access key and 
 Wi-Fi password after restart. Router credentials and telemetry settings are retained.
 The authenticated `POST /api/access-key` endpoint accepts `new_key` and `confirm_key`.
 If forgotten, retrieve the active key through the physical USB console using `key`.
+
+### Wi-Fi firmware updates (0.3.0)
+
+Install 0.3.0 once through USB, including the new partition table and rollback-enabled
+bootloader. The table retains NVS and the factory app at their existing offsets and adds
+two 2 MiB OTA slots plus OTA metadata. Never erase NVS to perform a routine update.
+After this migration, log into the web page, select `build/mavlink_esp32_c5.bin` under
+**Firmware update over Wi-Fi**, and upload. Use only application binaries built for this
+project, ESP32-C5 and this partition layout, with rollback enabled. Do not upload a merged
+flash image, bootloader or partition table. OTA cannot update these system partitions.
+
+Only update disarmed on the bench with stable power. Telemetry may pause while flash is
+written and disconnects during restart. Keep the authenticated web page open for at least
+40 seconds after restart: a successful status request after 30 seconds confirms the new
+firmware. Before confirmation, reset/crash rolls back; missing confirmation causes rollback
+at 120 seconds. This checks initialization and management access, not flight readiness or
+end-to-end MAVLink health. The factory image is the first rollback destination; subsequent
+updates alternate OTA slots and retain the last confirmed image. Recovery-mode uploads also
+work, but reconnect to the router (or recovery AP) and authenticate within the verification
+window after reboot. Retained settings must remain compatible across firmware versions.
+
+`POST /api/firmware` requires `X-Bridge-Key`, `Content-Type: application/octet-stream`,
+and a fixed-length application binary body. Size, project identity, ESP chip compatibility
+and image integrity are validated before selecting the boot partition. Interrupted or
+invalid uploads do not select the candidate image. HTTP/password protection assumes a
+trusted LAN; firmware signing and HTTPS are not enabled. Build defaults may embed local
+router credentials: do not publish private build binaries or logs. USB remains a physical
+recovery path if no working app can boot. Flash firmware only with one power source connected.
+
+Bench OTA regression checks (these restart telemetry):
+
+```powershell
+python tools/check_ota.py --host <bridge-IP> --key-file <private-key-file> --image build/mavlink_esp32_c5.bin --exercise-upload --reset-port COM14
+# Close all authenticated status pages first; this deliberately withholds confirmation:
+python tools/check_ota.py --host <bridge-IP> --key-file <private-key-file> --image build/mavlink_esp32_c5.bin --timeout-only
+```
+
+The reset test enters the ROM loader with esptool and restarts from flash; a bare USB
+RTS pulse is not a reliable reset on this board. `--rollback-only --reset-port COM14`
+repeats just that test. It requires esptool in the selected Python environment.

@@ -1,3 +1,4 @@
+#include "ota.h"
 #include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -298,4 +299,5 @@ void app_main(void)
     settings_web_start();
     configASSERT(xTaskCreate(network_manager, "network", 4096, NULL, 3, NULL) == pdPASS);
     configASSERT(xTaskCreate(usb_console, "usb_console", 3072, NULL, 1, NULL) == pdPASS);
+    bridge_ota_start_health_check();
 }
