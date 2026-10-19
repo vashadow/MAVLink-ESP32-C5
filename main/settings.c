@@ -11,6 +11,8 @@
 
 bridge_settings_t bridge_settings;
 static char access_key[64];
+static bool auto_recovery;
+bool settings_auto_recovery(void) { return auto_recovery; }
 
 bool settings_valid_access_key(const char *key)
 {
@@ -57,13 +59,14 @@ const char *settings_validate(const bridge_settings_t *s)
     return NULL;
 }
 
-esp_err_t settings_save(const bridge_settings_t *s)
+esp_err_t settings_save(const bridge_settings_t *s, bool enable_auto_recovery)
 {
     if (settings_validate(s)) return ESP_ERR_INVALID_ARG;
     nvs_handle_t handle;
     esp_err_t result = nvs_open("bridge", NVS_READWRITE, &handle);
     if (result != ESP_OK) return result;
     result = nvs_set_blob(handle, "settings", s, sizeof(*s));
+    if (result == ESP_OK) result = nvs_set_u8(handle, "auto_recovery", enable_auto_recovery ? 1 : 0);
     if (result == ESP_OK) result = nvs_commit(handle);
     nvs_close(handle);
     return result;
@@ -90,6 +93,11 @@ void settings_init(void)
         bridge_settings = defaults;
         ESP_ERROR_CHECK(nvs_set_blob(handle, "settings", &bridge_settings, sizeof(bridge_settings)));
     }
+    // Separate key preserves the original settings blob and OTA rollback compatibility.
+    uint8_t saved_auto_recovery = 0;
+    if (nvs_get_u8(handle, "auto_recovery", &saved_auto_recovery) != ESP_OK || saved_auto_recovery > 1)
+        saved_auto_recovery = 0;
+    auto_recovery = saved_auto_recovery == 1;
     size = sizeof(access_key);
     result = nvs_get_str(handle, "access_key", access_key, &size);
     if (result != ESP_OK || !settings_valid_access_key(access_key)) {

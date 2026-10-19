@@ -45,7 +45,7 @@ No project license has been selected yet.
   all passed on-device. Browser form and live counters inspected.
 - Operator verified a changed device password, BOOT-button recovery Wi-Fi login,
   web access, password restoration and telemetry recovery in both ground stations.
-  Automatic 30-second no-router fallback remains untested.
+  Router-outage recovery remains an outstanding physical bench test.
 
 Implemented: Wi-Fi station mode with DHCP, selectable band, connection retries,
 UART1, two fixed UDP destinations, authenticated web configuration, NVS settings,
@@ -109,7 +109,8 @@ interlock: save only while disarmed, propellers removed. Firmware uploads also r
 
 ### Recovery
 
-If the router connection has no IP for 30 seconds, the bridge stops station mode
+If automatic recovery is enabled and the router connection has no IP for 30 seconds,
+the bridge stops station mode
 and creates a 2.4 GHz access point named `MAVBridge-<MAC suffix>`. It also starts
 recovery immediately when no SSID is configured. Hold BOOT (GPIO28) for three
 seconds **after normal boot** to force recovery. Holding BOOT through reset enters
@@ -239,3 +240,25 @@ not send aircraft commands. Aircraft testing and control belong in a future gate
 
 0.3.1 bench validation: tab selection and arrow-key navigation, authenticated browser
 module reboot and automatic reconnection, preserved network settings and UART traffic.
+
+### Automatic recovery policy (0.3.2)
+
+Advanced > Wi-Fi recovery provides `auto_recovery`, a JSON boolean returned by
+`GET /api/settings` and `GET /api/status`, and optionally accepted in full settings
+updates via `POST /api/settings`. Omission preserves the saved value for older clients;
+non-booleans are rejected. Changes apply after restart. The flag uses a separate NVS
+key, retaining the original configuration blob and passwords across this upgrade.
+The default for new and previously configured devices is **off**.
+
+Off keeps retrying a configured router indefinitely. On is a bench convenience that
+switches permanently to the recovery AP after 30 seconds without a router IP; station
+retries stop until reboot. Holding BOOT for three seconds always opens recovery, and
+an empty configured SSID always opens recovery. These exceptions ignore the flag.
+Save changes while disarmed on the bench. Firmware older than 0.3.2 ignores the flag
+and always uses automatic 30-second recovery, including after an OTA rollback to it.
+
+0.3.2 on-device checks passed: OTA upgrade preserved existing settings and login,
+new policy defaulted off, invalid boolean values were rejected, both flag states
+persisted through restart, omission by an older API client preserved the policy,
+and the original settings/off policy were restored. Advanced UI and status display
+were inspected. A physical router outage/reconnection test remains outstanding.

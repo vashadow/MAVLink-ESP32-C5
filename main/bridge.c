@@ -93,7 +93,7 @@ static void network_manager(void *arg)
             if (!holding) { holding = true; held_at = now; }
         } else holding = false;
         if (!bridge_in_recovery()) {
-            if (!bridge_settings.ssid[0] || (!ready && now-disconnected_at >= pdMS_TO_TICKS(30000)) ||
+            if (!bridge_settings.ssid[0] || (settings_auto_recovery() && !ready && now-disconnected_at >= pdMS_TO_TICKS(30000)) ||
                 (holding && now-held_at >= pdMS_TO_TICKS(3000))) {
                 start_recovery();
             } else if (!ready && now-retry_at >= pdMS_TO_TICKS(3000)) {

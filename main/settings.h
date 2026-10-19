@@ -27,7 +27,8 @@ typedef struct {
 extern bridge_settings_t bridge_settings;
 const char *settings_validate(const bridge_settings_t *settings);
 void settings_init(void);
-esp_err_t settings_save(const bridge_settings_t *settings);
+esp_err_t settings_save(const bridge_settings_t *settings, bool auto_recovery);
+bool settings_auto_recovery(void);
 const char *settings_access_key(void);
 bool settings_valid_access_key(const char *key);
 esp_err_t settings_save_access_key(const char *key);

@@ -40,6 +40,7 @@ def main():
     print("PASS: settings response omits password and access key")
     status = get("/api/status")
     assert status["connected"] and not status["recovery"]
+    assert status["auto_recovery"] == config["auto_recovery"]
     time.sleep(1)
     assert get("/api/status")["uart_rx_bytes"] > status["uart_rx_bytes"], "No UART traffic"
     print("PASS: connected status and increasing UART receive counter")
@@ -47,7 +48,8 @@ def main():
     original["password"] = ""  # Retain existing secret.
     for field, value in [("band", 3), ("baud", 12345), ("local_port", 80),
                          ("primary_ip", "999.1.2.3"), ("primary_ip", "224.0.0.1"),
-                         ("password", "short"), ("ssid", "x" * 33)]:
+                         ("password", "short"), ("ssid", "x" * 33),
+                         ("auto_recovery", "false"), ("auto_recovery", 1), ("auto_recovery", None)]:
         invalid = copy.deepcopy(original)
         invalid[field] = value
         assert request("POST", "/api/settings", invalid)[0] == 400, field
@@ -86,12 +88,18 @@ def main():
 
     trial = copy.deepcopy(original)
     trial["local_port"] = 14556 if original["local_port"] != 14556 else 14557
+    trial["auto_recovery"] = not original["auto_recovery"]
     try:
         apply_and_wait(trial)
-        print("PASS: changed receive port persisted across reboot; access key and Wi-Fi retained")
+        print("PASS: changed port and recovery option persisted across reboot; access key and Wi-Fi retained")
+        legacy = copy.deepcopy(trial)
+        del legacy["auto_recovery"]
+        apply_and_wait(legacy)
+        assert get("/api/settings")["auto_recovery"] == trial["auto_recovery"]
+        print("PASS: older-client update without recovery option preserves saved policy")
     finally:
         apply_and_wait(original)
-        print("PASS: original settings restored and connected after second reboot")
+        print("PASS: original settings and recovery policy restored after reboot")
 
 
 if __name__ == "__main__":

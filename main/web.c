@@ -74,6 +74,7 @@ static esp_err_t get_settings(httpd_req_t *req)
     cJSON_AddNumberToObject(j, "primary_port", bridge_settings.primary_port);
     cJSON_AddStringToObject(j, "secondary_ip", bridge_settings.secondary_ip);
     cJSON_AddNumberToObject(j, "secondary_port", bridge_settings.secondary_port);
+    cJSON_AddBoolToObject(j, "auto_recovery", settings_auto_recovery());
     return send_json(req, j);
 }
 
@@ -87,6 +88,7 @@ static esp_err_t get_status(httpd_req_t *req)
     bool connected = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
     cJSON_AddBoolToObject(j, "connected", connected);
     cJSON_AddBoolToObject(j, "recovery", bridge_in_recovery());
+    cJSON_AddBoolToObject(j, "auto_recovery", settings_auto_recovery());
     if (connected) {
         cJSON_AddNumberToObject(j, "channel", ap.primary);
         cJSON_AddNumberToObject(j, "rssi", ap.rssi);
@@ -226,11 +228,17 @@ static esp_err_t save_settings(httpd_req_t *req)
         int_field(j, "local_port", &next.local_port) && int_field(j, "primary_port", &next.primary_port) &&
         int_field(j, "secondary_port", &next.secondary_port);
     if (ok && password[0]) strlcpy(next.password, password, sizeof(next.password));
+    bool next_auto_recovery = settings_auto_recovery();
+    cJSON *auto_option = cJSON_GetObjectItemCaseSensitive(j, "auto_recovery");
+    if (auto_option) {
+        if (!cJSON_IsBool(auto_option)) ok = false;
+        else next_auto_recovery = cJSON_IsTrue(auto_option);
+    }
     cJSON_Delete(j);
     const char *error = ok ? settings_validate(&next) : "Missing or invalid field";
     if (error) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, error);
     // Settings apply only on reboot; transport tasks keep an immutable active configuration.
-    if (settings_save(&next) != ESP_OK)
+    if (settings_save(&next, next_auto_recovery) != ESP_OK)
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save settings");
     reboot_pending = true;
     esp_err_t result = httpd_resp_sendstr(req, "Saved. Bridge restarting in two seconds.");
