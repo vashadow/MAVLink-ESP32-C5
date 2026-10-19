@@ -2,12 +2,14 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
@@ -17,6 +19,10 @@
 #define FC_UART UART_NUM_1
 #define FC_TX 11
 #define FC_RX 12
+#define USER_LED GPIO_NUM_27
+#define WIFI_READY BIT0
+#define UART_ACTIVITY BIT1
+static EventGroupHandle_t bridge_events;
 static const char *TAG = "bridge";
 static int udp_socket;
 static struct sockaddr_in destinations[2];
@@ -24,6 +30,9 @@ static int destination_count;
 
 static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        xEventGroupClearBits(bridge_events, WIFI_READY | UART_ACTIVITY);
+    }
     if (base == WIFI_EVENT && (id == WIFI_EVENT_STA_START ||
                               id == WIFI_EVENT_STA_DISCONNECTED)) {
         // Retry with a bounded rate, including when the router was absent at boot.
@@ -32,8 +41,33 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (result != ESP_OK) ESP_LOGW(TAG, "Connect: %s", esp_err_to_name(result));
     }
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        xEventGroupSetBits(bridge_events, WIFI_READY);
         const ip_event_got_ip_t *event = data;
         ESP_LOGI(TAG, "Address: " IPSTR, IP2STR(&event->ip_info.ip));
+    }
+}
+
+static void status_led(void *arg)
+{
+    ESP_LOGI(TAG, "LED: slow blink=connecting, single pulse=Wi-Fi ready, double pulse=UART activity");
+    for (;;) {
+        EventBits_t bits = xEventGroupGetBits(bridge_events);
+        if (!(bits & WIFI_READY)) {
+            gpio_set_level(USER_LED, 0); // XIAO C5 user LED is active low.
+            vTaskDelay(pdMS_TO_TICKS(500));
+            gpio_set_level(USER_LED, 1);
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
+        bits = xEventGroupClearBits(bridge_events, UART_ACTIVITY);
+        gpio_set_level(USER_LED, 0);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        gpio_set_level(USER_LED, 1);
+        vTaskDelay(pdMS_TO_TICKS(150));
+        if (bits & UART_ACTIVITY) gpio_set_level(USER_LED, 0);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        gpio_set_level(USER_LED, 1);
+        vTaskDelay(pdMS_TO_TICKS(1650));
     }
 }
 
@@ -50,12 +84,30 @@ static void add_destination(const char *ip, int port)
     destination_count++;
 }
 
+static void report_status(void *arg)
+{
+    for (;;) {
+        wifi_ap_record_t ap;
+        esp_netif_ip_info_t ip = {0};
+        esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        if (netif) esp_netif_get_ip_info(netif, &ip);
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+            ESP_LOGI(TAG, "Connected: IP=" IPSTR " channel=%u RSSI=%d dBm UDP=%d",
+                     IP2STR(&ip.ip), ap.primary, ap.rssi, CONFIG_BRIDGE_LOCAL_PORT);
+        } else {
+            ESP_LOGI(TAG, "Waiting for router connection");
+        }
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+}
+
 static void uart_to_udp(void *arg)
 {
     uint8_t buffer[1024];
     for (;;) {
         int count = uart_read_bytes(FC_UART, buffer, sizeof(buffer), pdMS_TO_TICKS(10));
         if (count <= 0) continue;
+        xEventGroupSetBits(bridge_events, UART_ACTIVITY);
         for (int i = 0; i < destination_count; i++) {
             int sent = sendto(udp_socket, buffer, count, 0,
                               (struct sockaddr *)&destinations[i], sizeof(destinations[i]));
@@ -92,6 +144,15 @@ static void udp_to_uart(void *arg)
 
 void app_main(void)
 {
+    bridge_events = xEventGroupCreate();
+    configASSERT(bridge_events);
+    gpio_config_t led = {
+        .pin_bit_mask = 1ULL << USER_LED,
+        .mode = GPIO_MODE_OUTPUT,
+    };
+    ESP_ERROR_CHECK(gpio_set_level(USER_LED, 1));
+    ESP_ERROR_CHECK(gpio_config(&led));
+    configASSERT(xTaskCreate(status_led, "status_led", 2048, NULL, 1, NULL) == pdPASS);
     if (!CONFIG_BRIDGE_SSID[0]) {
         ESP_LOGE(TAG, "Set router credentials and GCS addresses with idf.py menuconfig");
         return;
@@ -116,10 +177,10 @@ void app_main(void)
     wifi.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi));
+    ESP_ERROR_CHECK(esp_wifi_start());
     wifi_band_mode_t band = CONFIG_BRIDGE_BAND == 5 ? WIFI_BAND_MODE_5G_ONLY :
                             CONFIG_BRIDGE_BAND == 2 ? WIFI_BAND_MODE_2G_ONLY : WIFI_BAND_MODE_AUTO;
     ESP_ERROR_CHECK(esp_wifi_set_band_mode(band));
-    ESP_ERROR_CHECK(esp_wifi_start());
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 
     uart_config_t uart = {
@@ -141,4 +202,5 @@ void app_main(void)
     }
     configASSERT(xTaskCreate(uart_to_udp, "uart_udp", 4096, NULL, 5, NULL) == pdPASS);
     configASSERT(xTaskCreate(udp_to_uart, "udp_uart", 4096, NULL, 5, NULL) == pdPASS);
+    configASSERT(xTaskCreate(report_status, "status", 3072, NULL, 2, NULL) == pdPASS);
 }
