@@ -1,0 +1,34 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+typedef struct {
+    uint32_t version;
+    char ssid[33];
+    char password[64];
+    char primary_ip[16];
+    char secondary_ip[16];
+    int band;
+    int baud;
+    int local_port;
+    int primary_port;
+    int secondary_port;
+} bridge_settings_t;
+
+typedef struct {
+    uint32_t uart_rx;
+    uint32_t uart_tx;
+    uint32_t udp_rx;
+    uint32_t udp_tx;
+    uint32_t udp_tx_errors;
+} bridge_stats_t;
+
+extern bridge_settings_t bridge_settings;
+const char *settings_validate(const bridge_settings_t *settings);
+void settings_init(void);
+esp_err_t settings_save(const bridge_settings_t *settings);
+const char *settings_access_key(void);
+void bridge_get_stats(bridge_stats_t *stats);
+bool bridge_in_recovery(void);
+void settings_web_start(void);

@@ -1,0 +1,86 @@
+"""Live bench checks. --exercise-save interrupts telemetry twice; never use in flight."""
+import argparse
+import copy
+import http.client
+import json
+from pathlib import Path
+import time
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--key-file", type=Path, required=True)
+    parser.add_argument("--exercise-save", action="store_true")
+    args = parser.parse_args()
+    key = args.key_file.read_text().strip()
+
+    def request(method, path, body=None, token=key):
+        conn = http.client.HTTPConnection(args.host, timeout=5)
+        headers = {"X-Bridge-Key": token, "Content-Type": "application/json"}
+        try:
+            conn.request(method, path, json.dumps(body) if body is not None else None, headers)
+            response = conn.getresponse()
+            return response.status, response.read()
+        finally:
+            conn.close()
+
+    def get(path):
+        code, body = request("GET", path)
+        assert code == 200, (path, code)
+        return json.loads(body)
+
+    for method, path in [("GET", "/api/settings"), ("GET", "/api/status"), ("POST", "/api/settings")]:
+        assert request(method, path, token="wrong")[0] == 401
+    print("PASS: settings, status, and save reject invalid access keys")
+    config = get("/api/settings")
+    assert "password" not in config and "access_key" not in config
+    assert len(key) == 32
+    print("PASS: settings response omits password and access key")
+    status = get("/api/status")
+    assert status["connected"] and not status["recovery"]
+    time.sleep(1)
+    assert get("/api/status")["uart_rx_bytes"] > status["uart_rx_bytes"], "No UART traffic"
+    print("PASS: connected status and increasing UART receive counter")
+    original = {k: v for k, v in config.items() if k != "password_set"}
+    original["password"] = ""  # Retain existing secret.
+    for field, value in [("band", 3), ("baud", 12345), ("local_port", 80),
+                         ("primary_ip", "999.1.2.3"), ("primary_ip", "224.0.0.1"),
+                         ("password", "short"), ("ssid", "x" * 33)]:
+        invalid = copy.deepcopy(original)
+        invalid[field] = value
+        assert request("POST", "/api/settings", invalid)[0] == 400, field
+    assert get("/api/settings") == config
+    print("PASS: invalid settings rejected without changing active settings")
+    if not args.exercise_save:
+        return
+
+    def apply_and_wait(settings):
+        assert request("POST", "/api/settings", settings)[0] == 200
+        time.sleep(5)
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            try:
+                actual = get("/api/settings")
+                status = get("/api/status")
+                if status["connected"] and not status["reboot_pending"] and all(
+                    actual[k] == v for k, v in settings.items() if k != "password"
+                ):
+                    return
+            except (OSError, http.client.HTTPException, AssertionError, ValueError):
+                pass
+            time.sleep(1)
+        raise RuntimeError("Settings did not return after reboot; use recovery mode")
+
+    trial = copy.deepcopy(original)
+    trial["local_port"] = 14556 if original["local_port"] != 14556 else 14557
+    try:
+        apply_and_wait(trial)
+        print("PASS: changed receive port persisted across reboot; access key and Wi-Fi retained")
+    finally:
+        apply_and_wait(original)
+        print("PASS: original settings restored and connected after second reboot")
+
+
+if __name__ == "__main__":
+    main()

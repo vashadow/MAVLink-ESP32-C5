@@ -5,10 +5,10 @@ Pixhawk running Skybrush ArduCopter, and a router-connected ground station.
 
 ## Status
 
-Initial source scaffold. **Compiled successfully for ESP32-C5 with ESP-IDF 6.1;
-Pixhawk/Mission Planner bench communication verified; not flight-qualified.** Both the empty-settings build and a
-full bridge build with a dummy SSID passed. The latter image is 960,240 bytes
-and fits the default 1 MiB application partition (8% remaining).
+**Experimental bench firmware; not flight-qualified.** Built with ESP-IDF 6.1.
+Pixhawk communication has been verified with Mission Planner and Skybrush.
+Version 0.2 adds web configuration and persistent settings. The custom partition
+table reserves a 2 MiB application slot while retaining NVS at its existing address.
 Local sdkconfig contains private bench Wi-Fi settings and must remain ignored.
 Defaults select 8 MiB flash and USB Serial/JTAG logging for the XIAO C5.
 On-board crystal selection remains ESP-IDF automatic detection (the tested board
@@ -35,13 +35,22 @@ No project license has been selected yet.
   from both with the C5 on 5 GHz and UART at 115200 baud.
 - Wi-Fi outage recovery, range, multi-drone traffic, and flight
   operation have not yet been validated. A C5 reset is not a router-outage test.
+- Version 0.2 web checks: authenticated status/configuration, secret redaction,
+  invalid-input rejection, changed-port persistence after reboot, and restoration
+  all passed on-device. Browser form and live counters inspected.
+- BOOT-button recovery disconnected station mode without a reported exception;
+  reset restored saved 5 GHz settings and passed the API checks again. Joining the
+  recovery SSID and configuring through its AP interface remains a manual test,
+  as does the automatic 30-second no-router fallback.
 
-Implemented in this prototype: Wi-Fi station mode with DHCP, selectable band,
-connection retries, UART1, and two optional fixed UDP destinations. MAVLink bytes
+Implemented: Wi-Fi station mode with DHCP, selectable band, connection retries,
+UART1, two fixed UDP destinations, authenticated web configuration, NVS settings,
+and a protected recovery access point. MAVLink bytes
 are forwarded without parsing or rewriting, including extensions and signatures.
-Wi-Fi credentials are compiled into the firmware; keep sdkconfig and binaries private.
+Build-time Wi-Fi settings seed NVS only when no valid saved configuration exists.
+They remain embedded in that binary; keep sdkconfig, NVS backups, keys, and binaries private.
 
-Not implemented: web provisioning, dynamic endpoint discovery, bridge status messages,
+Not implemented: dynamic endpoint discovery, MAVLink bridge status messages,
 OTA, fleet tooling, power control, or independent radio failover. UDP is unreliable;
 traffic during an outage is not retained. Oversized UDP datagrams can be truncated;
 senders must limit datagrams to 2048 bytes. Queue overflow instrumentation and
@@ -73,6 +82,51 @@ for Mission Planner alongside Skybrush on one computer. Configure each applicati
 accordingly. Incoming traffic is accepted only from configured GCS IPs; this is
 not cryptographic authentication. Use a trusted WPA2/WPA3 network.
 
+## Browser configuration (0.2)
+
+Open `http://<bridge-IP>/` and enter the device's 32-character access key.
+The key is printed at boot on the physical USB console. Send `key` followed by
+Enter at any time to retrieve it again. On this development machine a private
+copy may be kept in ignored `build/private-logs/device-access-key.txt`.
+
+The page shows connection/IP/channel/RSSI, UART byte counts, UDP packet counts,
+and UDP send errors. Counters reset at boot; send errors may accumulate before
+Wi-Fi connects. They are not an end-to-end MAVLink packet-loss measurement.
+
+Edit router SSID/password/band, UART baud, and both ground-station destinations.
+A blank password field preserves the existing password. Saving validates and
+commits the settings to NVS, then reboots after two seconds. Until reboot the
+active transport settings remain unchanged. Firmware updates preserve saved
+settings unless NVS is erased; later menuconfig changes do not override them.
+
+The web interface uses HTTP plus a device key, not HTTPS. Use it only on a trusted
+local bench network. It is not a flight-control authority or an armed-state
+interlock: save only while disarmed, propellers removed. No OTA is implemented.
+
+### Recovery
+
+If the router connection has no IP for 30 seconds, the bridge stops station mode
+and creates a 2.4 GHz access point named `MAVBridge-<MAC suffix>`. It also starts
+recovery immediately when no SSID is configured. Hold BOOT (GPIO28) for three
+seconds **after normal boot** to force recovery. Holding BOOT through reset enters
+the ROM download mode instead. Recovery is indicated by triple LED pulses.
+
+Join that network using the device access key as the Wi-Fi password, then open
+`http://192.168.4.1/` and use the same key to configure the router. Recovery does
+not erase settings and remains active until reset or a configuration save/reboot.
+Telemetry to the normal LAN is unavailable while in recovery mode.
+
+### Live API checks
+
+`tools/check_web.py` uses the Python standard library to test authenticated access,
+password redaction, status counters, and invalid-input rejection on an actual bridge.
+Add `--exercise-save` only on the bench to temporarily change the receive port,
+verify persistence after reboot, and restore the original settings with another reboot:
+
+```powershell
+python tools/check_web.py --host <bridge-IP> --key-file <private-key-file> --exercise-save
+```
+
 ## Bench wiring
 
 The active-low yellow user LED on GPIO27 reports:
@@ -80,6 +134,7 @@ The active-low yellow user LED on GPIO27 reports:
 - Slow blink (500 ms on/off): waiting for Wi-Fi/IP.
 - One short pulse every two seconds: Wi-Fi has an IP address.
 - Two short pulses: Wi-Fi ready and UART bytes received since the previous cycle.
+- Three short pulses: recovery access point active.
 
 UART activity does not validate MAVLink or prove delivery to a ground station.
 The charging LED is controlled separately by the charging circuit.
