@@ -47,6 +47,17 @@ No project license has been selected yet.
   web access, password restoration and telemetry recovery in both ground stations.
   Router-outage recovery remains an outstanding physical bench test.
 
+### Outdoor stationary test - operator report, 2026-10-19
+
+- Drone outside, disarmed, powered by its flight battery; ESP32 powered from the drone
+  with USB disconnected.
+- Operator reported continuing telemetry in both Mission Planner and Skybrush for at
+  least 30 minutes. This was an observation, not an instrumented packet-loss test.
+- Skybrush displayed a 3D GPS fix with 13 satellites; the time-sync warning cleared.
+- Hardware safety-switch preflight warning remained, as expected for the test setup.
+- No flight, range limit, multi-drone load or router-outage recovery was demonstrated.
+  Router-outage testing was deferred to avoid disrupting people using the household Wi-Fi.
+
 Implemented: Wi-Fi station mode with DHCP, selectable band, connection retries,
 UART1, two fixed UDP destinations, authenticated web configuration, NVS settings,
 and a protected recovery access point. MAVLink bytes
@@ -55,7 +66,7 @@ Build-time Wi-Fi settings seed NVS only when no valid saved configuration exists
 They remain embedded in that binary; keep sdkconfig, NVS backups, keys, and binaries private.
 
 Not implemented: dynamic endpoint discovery, MAVLink bridge status messages,
-fleet tooling, power control, or independent radio failover. UDP is unreliable;
+aircraft fleet control, power control, or independent radio failover. UDP is unreliable;
 traffic during an outage is not retained. Oversized UDP datagrams can be truncated;
 senders must limit datagrams to 2048 bytes. Queue overflow instrumentation and
 robustness testing are required before operational use.
@@ -262,3 +273,9 @@ new policy defaulted off, invalid boolean values were rejected, both flag states
 persisted through restart, omission by an older API client preserved the policy,
 and the original settings/off policy were restored. Advanced UI and status display
 were inspected. A physical router outage/reconnection test remains outstanding.
+
+## Gateway prototype
+
+See [gateway/README.md](gateway/README.md) for the local read-only inventory and status
+dashboard. This first management layer uses the device HTTP API and leaves existing
+MAVLink/ground-station connections in place. It does not yet route telemetry or commands.
