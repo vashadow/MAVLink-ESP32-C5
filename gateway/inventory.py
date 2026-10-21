@@ -86,6 +86,9 @@ class InventoryManager:
                 self.router.close()
             raise
 
+        from firmware import FirmwareUpdates
+        self.updates = FirmwareUpdates(self)
+
     @staticmethod
     def _start_fleet(devices, router):
         fleet = Fleet(devices, router=router)
@@ -94,6 +97,7 @@ class InventoryManager:
         return fleet, worker
 
     def close(self):
+        self.updates.close()
         with self.lock:
             self.fleet.stop.set()
             self.worker.join(timeout=5)
@@ -207,6 +211,8 @@ class InventoryManager:
 
     def apply(self, expected):
         with self.lock:
+            if self.updates.busy:
+                raise ConflictError("Wait for the firmware job before applying inventory changes.")
             draft = self._check_revision(expected)
             if draft == self.active:
                 return self.inventory()

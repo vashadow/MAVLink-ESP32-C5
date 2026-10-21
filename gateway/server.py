@@ -42,6 +42,8 @@ def make_server(fleet, port=8090, management=None):
                 self.json_reply(200, fleet.snapshot())
             elif management and path == '/api/v1/session':
                 self.json_reply(200, {'token':token})
+            elif management and path == '/api/v1/firmware':
+                self.json_reply(200, management.updates.snapshot())
             elif management and path == '/api/v1/inventory':
                 self.json_reply(200, management.inventory())
             else:
@@ -59,6 +61,24 @@ def make_server(fleet, port=8090, management=None):
                 self.json_reply(403, {'error':'Same-origin request required.'})
                 return
             try:
+                path = self.path.split('?', 1)[0]
+                if path == '/api/v1/firmware/image':
+                    from firmware import MAX_IMAGE
+                    length = int(self.headers.get('Content-Length', '0'))
+                    if self.headers.get('Content-Type') != 'application/octet-stream' or self.headers.get('Transfer-Encoding') or not 288 <= length <= MAX_IMAGE:
+                        raise InventoryError('Send an application .bin with a fixed length up to 2 MiB.')
+                    self.connection.settimeout(30)
+                    data = self.rfile.read(length)
+                    if len(data) != length:
+                        raise InventoryError('Incomplete firmware upload.')
+                    try:
+                        result = management.updates.stage(data)
+                    except ValueError as error:
+                        if isinstance(error, ConflictError):
+                            raise
+                        raise InventoryError(str(error)) from None
+                    self.json_reply(200, result)
+                    return
                 if self.headers.get('Content-Type') != 'application/json' or self.headers.get('Transfer-Encoding'):
                     raise InventoryError('Send JSON with a fixed content length.')
                 length = int(self.headers.get('Content-Length','0'))
@@ -72,7 +92,9 @@ def make_server(fleet, port=8090, management=None):
                 if not isinstance(body, dict):
                     raise InventoryError('Invalid request.')
                 path = self.path.split('?', 1)[0]
-                if path == '/api/v1/inventory/draft':
+                if path == '/api/v1/firmware/start':
+                    result = management.updates.start(body)
+                elif path == '/api/v1/inventory/draft':
                     result = management.save(body)
                 elif path == '/api/v1/inventory/discard':
                     result = management.discard(body.get('revision'))

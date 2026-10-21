@@ -351,3 +351,23 @@ No module settings or firmware were changed; both existing GCS routes remain act
 The final gateway regression suite passed 19 tests, including protection against
 browser-supplied credential-file paths. Inventory/draft/key/backup files remain private
 and Git-ignored. The active inventory has no pending changes after live verification.
+
+### Gateway sequential firmware updates - 2026-10-21
+
+The Firmware dashboard stages a private application binary and queues selected active
+modules one at a time. Each module must reboot into the expected alternate OTA slot,
+report the uploaded version, reconnect to its router and clear pending verification
+before the next upload begins. Any failure stops the queue; later devices are skipped.
+Inventory Apply is blocked during a job. Interrupted jobs never resume automatically.
+See [the gateway firmware guide](gateway/README.md#sequential-firmware-updates) for API
+and verification limits.
+
+Live validation reinstalled application 0.3.4 through the gateway API on the single
+battery-powered C5: ota_0 changed to ota_1, firmware confirmation completed and traffic
+resumed with both Skybrush and Mission Planner. Gateway receive/reject/send error
+counters were zero at the post-update check. No aircraft commands were sent by the
+update service. Two HTTP module simulators verify that device two receives no upload
+until device one is confirmed; offline, wrong-version and unconfirmed outcomes stop
+later updates. Browser controls and metadata were inspected; the file picker and final
+confirmation interaction still need an operator check because browser automation stalled
+at its native confirmation dialog. The live update itself was completed via the API.

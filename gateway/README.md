@@ -165,3 +165,39 @@ user authentication or protection against other trusted-computer processes. No C
 enabled. Keep this service on loopback until proper gateway authentication/TLS is added.
 Connectivity tests, like periodic polling, can confirm a pending module OTA image because
 they use its authenticated status endpoint. They do not arm, reboot or configure it.
+
+## Sequential firmware updates
+
+Open **Firmware**, choose `build/mavlink_esp32_c5.bin`, and upload for review.
+The gateway checks the application descriptor, C5 chip ID, project and size (2 MiB
+maximum). Review its version and SHA-256, select active devices, then start the queue
+while the aircraft are on the ground and disarmed. Each module reboots and briefly
+interrupts its telemetry; other UDP routes keep running.
+
+The gateway preflights authenticated status, uploads using the saved device key,
+and waits up to 100 seconds for the expected alternate OTA slot, uploaded version,
+router connection, no pending reboot and `firmware_pending_verify=false`. Its status
+polls allow the module to confirm the candidate after 30 seconds. Version plus slot
+is the device verification available today; this is not a device-reported SHA-256
+comparison or a flight-readiness check. The ESP32 validates the complete image.
+
+Any rejected upload, connection error, wrong version, rollback or confirmation timeout
+stops the queue and skips later devices. There is no automatic retry. Check the
+failed device before starting another job. Inventory Apply and further uploads are
+blocked during the job; inventory draft edits remain available. Gateway restart never
+resumes a queue: unfinished entries are marked unverified. A running module may still
+confirm through ordinary status polling. Restart verification is a manual check.
+
+Images and the latest job record live under ignored `gateway/private/firmware/`.
+They can contain private firmware defaults; do not publish them. A new upload replaces
+the previously staged image. Restart requires re-upload before starting a new job.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1/firmware` | Staged metadata and latest redacted queue state |
+| `POST /api/v1/firmware/image` | Raw application .bin, `application/octet-stream`, fixed length |
+| `POST /api/v1/firmware/start` | JSON `{image_id, devices: [active_device_id, ...]}` in queue order |
+
+Both POST endpoints require the same local session token, Host and Origin checks as
+inventory writes. Image staging alone never sends firmware to a module. Failed outcomes
+are deliberately treated as unverified even if the device may have received the image.
