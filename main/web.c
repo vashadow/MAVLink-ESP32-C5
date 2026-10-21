@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "discovery.h"
 #include "esp_ota_ops.h"
 #include "settings.h"
 #include <math.h>
@@ -112,6 +113,8 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddNumberToObject(j, "udp_tx_errors", stats.udp_tx_errors);
     bridge_ota_note_status();
     bridge_ota_status(j);
+    cJSON_AddNumberToObject(j,"local_port",bridge_settings.local_port);
+    discovery_status(j);
     cJSON_AddBoolToObject(j, "reboot_pending", reboot_pending);
     return send_json(req, j);
 }
@@ -253,11 +256,28 @@ static esp_err_t save_settings(httpd_req_t *req)
     return result;
 }
 
+static esp_err_t pair_gateway(httpd_req_t *req)
+{
+    headers(req);
+    if(!authorized(req)) return ESP_OK;
+    if(reboot_pending || req->content_len<=0 || req->content_len>128) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid pairing request");
+    char buffer[129]={0};int offset=0;
+    while(offset<req->content_len) {int got=httpd_req_recv(req,buffer+offset,req->content_len-offset);if(got<=0)return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Incomplete pairing request");offset+=got;}
+    cJSON *j=cJSON_Parse(buffer);cJSON *value=cJSON_GetObjectItemCaseSensitive(j,"enabled");char id[33];
+    bool ok=cJSON_IsBool(value) && string_field(j,"gateway",id,sizeof(id));bool enable=cJSON_IsTrue(value);
+    cJSON_Delete(j);
+    if(!ok || discovery_save(enable,id)!=ESP_OK) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Pairing could not be saved");
+    reboot_pending=true;esp_err_t result=httpd_resp_sendstr(req,"Gateway pairing saved. Module restarting.");
+    if(xTaskCreate(restart_task,"restart",2048,NULL,2,NULL)!=pdPASS)esp_restart();
+    return result;
+}
+
 void settings_web_start(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size = 8192;
     config.max_open_sockets = 3;
+    config.max_uri_handlers = 10;
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 3;
     httpd_handle_t server;
@@ -269,6 +289,7 @@ void settings_web_start(void)
         {.uri="/api/settings", .method=HTTP_POST, .handler=save_settings},
         {.uri="/api/access-key", .method=HTTP_POST, .handler=change_access_key},
         {.uri="/api/firmware", .method=HTTP_POST, .handler=upload_firmware},
+        {.uri="/api/gateway", .method=HTTP_POST, .handler=pair_gateway},
         {.uri="/api/reboot", .method=HTTP_POST, .handler=reboot_module},
     };
     for (size_t i = 0; i < sizeof(routes)/sizeof(routes[0]); i++)

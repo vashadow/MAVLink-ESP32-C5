@@ -370,3 +370,80 @@ radio capacity, real flash validation, failsafe or flight testing.
 `test_simulator.py` includes the ten-module scenarios in the normal regression suite,
 checks loopback binding/read-only UI/port refusal, and verifies cleanup. Existing router
 tests additionally cover broadcast access enforcement and byte preservation.
+
+## Automatic gateway discovery and initial pairing (firmware 0.4.0+)
+
+On the real gateway dashboard, open **Gateway discovery** and enable its listener.
+New firmware modules announce their MAC, current IP and receive port without disclosing
+passwords. Announcements are unverified and never register or pair a module automatically.
+For initial setup:
+
+1. Configure module Wi-Fi and retain a working manual destination as fallback.
+2. Register its current IP/device access key in Inventory. Enable a UDP route and set
+   its module receive port to the port shown in the announcement (14610 on our test module).
+3. Save/apply the inventory. The gateway needs a specific LAN IPv4 bind address, not
+   0.0.0.0, and a telemetry listener port of at least 1024.
+4. With the aircraft on the ground and disarmed, choose **Pair to this gateway**.
+   The gateway authenticates to the module using its existing inventory key, records
+   the module MAC and writes its gateway ID through `/api/gateway`. The ESP32 reboots.
+5. After reconnection, verify **paired_gateway** and the discovered IP/port on this
+   page or the module Status tab. Manual IP/port settings are not overwritten.
+
+The module broadcasts a small `MAVGW1` request to UDP 14620 on its local Wi-Fi network.
+The gateway uses a persistent random ID from `private/gateway-identity.json`; approved
+inventory-device-to-MAC mappings live in `private/gateway-pairings.json`. Keep these
+private files, device keys and inventory together when moving/backing up a gateway.
+The LAN UDP listener is opt-in; the management webpage remains loopback-only.
+To receive IPv4 broadcasts the LAN listener binds 0.0.0.0:14620 and advertises only the
+configured routing bind IP. It processes at most 100 requests per second, retains at
+most 100 recent candidate announcements, and only answers approved MACs from their
+registered inventory IP/receive port, requesting this particular gateway ID.
+
+Responses bind a fresh random nonce, module MAC, gateway ID, source IP, gateway port
+and module receive port using HMAC-SHA256 with the device's existing access key.
+The module checks the expected gateway ID, nonce, UDP source address/port and HMAC
+before using a discovered endpoint. It does not select the first unpaired gateway.
+Discovery messages contain no device key. HMAC authenticates discovery; the existing
+MAVLink UDP transport itself is still unencrypted and uses host allowlisting.
+
+Routing behavior:
+
+- New firmware defaults to discovery enabled but unpaired; saved manual destinations
+  stay active. Unpaired announcements alone cannot redirect telemetry.
+- After boot/Wi-Fi reconnection, manual destinations remain active until a matching,
+  authenticated gateway response arrives. Retries are jittered (roughly 5-7 seconds
+  without an answer); no NVS writes are made for transient discovered IP addresses.
+- Once selected, the discovered endpoint replaces both manual destinations for this
+  connection. It stays pinned until a Wi-Fi disconnect or ESP32 reboot, preventing
+  gateway changes during an otherwise stable link. A gateway process restart at the
+  same IP/port is transparent; it does not require pairing again.
+- If an already-selected gateway disappears, the module does not switch destinations
+  on a heartbeat timer. Manual fallback applies on the next Wi-Fi reconnect/reboot
+  while rediscovery is pending. This is not automatic redundant-gateway failover.
+- **Unpair and use manual settings** removes pairing and reboots the ESP32 into manual
+  routing. The module's Advanced page also provides a local manual-routing restore.
+  Disabling just the gateway listener does not reset already selected module endpoints.
+
+This first version still needs module DHCP reservations (or manual inventory host
+updates). It discovers the gateway IP/port; it does not automatically migrate module
+inventory/routing addresses after module DHCP changes. A gateway LAN-address change
+must be configured once on the gateway itself; modules rediscover it after reconnect.
+Broadcasts normally stay within one subnet and require permitted LAN UDP traffic;
+client isolation/VLAN boundaries can prevent discovery. The manual fallback stays usable.
+The simulator does not enable LAN discovery, and its read-only dashboard rejects pairing
+and listener changes.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1/discovery` | Gateway ID, listener state, approved mappings and unverified recent announcements |
+| `POST /api/v1/discovery/enable` | `{enabled: true/false}`; preserve inventory drafts and persist listener mode |
+| `POST /api/v1/discovery/pair` | `{id: active_inventory_id}`; authenticated one-time pairing and module reboot |
+| `POST /api/v1/discovery/unpair` | `{id: active_inventory_id}`; authenticated manual-routing restore and reboot |
+
+Gateway POST requests use the existing local session token/origin protections. Pairing
+is blocked during gateway OTA jobs or a module's pending reboot/firmware confirmation.
+The module accepts authenticated `POST /api/gateway` with `{enabled, gateway}` (32 lowercase
+hex gateway ID, or empty for unpair), stored in a separate NVS namespace to preserve
+settings-blob/rollback compatibility. Status adds `module_mac`, `local_port`,
+`discovery_enabled`, `paired_gateway`, `destination_source`, `discovered_gateway_ip`
+and `discovered_gateway_port`; no access keys are returned.

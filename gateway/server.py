@@ -42,6 +42,8 @@ def make_server(fleet, port=8090, management=None, read_only=False, simulation=F
                 self.send_body(200, html, 'text/html; charset=utf-8')
             elif path == '/api/v1/devices':
                 self.json_reply(200, fleet.snapshot())
+            elif management and path == '/api/v1/discovery':
+                self.json_reply(200, management.discovery.snapshot())
             elif management and path == '/api/v1/health':
                 self.json_reply(200, management.health.snapshot())
             elif management and path == '/api/v1/session':
@@ -99,7 +101,13 @@ def make_server(fleet, port=8090, management=None, read_only=False, simulation=F
                 if not isinstance(body, dict):
                     raise InventoryError('Invalid request.')
                 path = self.path.split('?', 1)[0]
-                if path == '/api/v1/firmware/start':
+                if path == '/api/v1/discovery/enable':
+                    result = management.discovery.enable(body.get('enabled'))
+                elif path == '/api/v1/discovery/pair':
+                    result = management.discovery.pair(body.get('id'))
+                elif path == '/api/v1/discovery/unpair':
+                    result = management.discovery.pair(body.get('id'), unpair=True)
+                elif path == '/api/v1/firmware/start':
                     result = management.updates.start(body)
                 elif path == '/api/v1/inventory/draft':
                     result = management.save(body)

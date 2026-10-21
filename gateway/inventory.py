@@ -93,6 +93,8 @@ class InventoryManager:
         self.health.seed_job(self.updates.snapshot()["job"])
         self.health_worker = threading.Thread(target=self.health.run, args=(self,), daemon=True)
         self.health_worker.start()
+        from discovery import GatewayDiscovery
+        self.discovery = GatewayDiscovery(self)
 
     @staticmethod
     def _start_fleet(devices, router):
@@ -102,6 +104,7 @@ class InventoryManager:
         return fleet, worker
 
     def close(self):
+        self.discovery.close()
         self.health.stop.set()
         self.health_worker.join(timeout=5)
         self.updates.close()
@@ -165,6 +168,7 @@ class InventoryManager:
                     devices.append({'id':identity,'name':name.strip(),'host':host,'port':http_port,'key_file':relative})
                 routing = normalized_routing(body.get('routing'), devices)
                 candidate = {'devices':devices, 'routing':routing}
+                if 'discovery' in self.active: candidate['discovery']=copy.deepcopy(self.active['discovery'])
             except InventoryError:
                 raise
             except (ValueError, KeyError, TypeError, OSError):

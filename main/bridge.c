@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "discovery.h"
 #include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -48,6 +49,7 @@ void bridge_get_stats(bridge_stats_t *s)
 static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        discovery_reset();
         xEventGroupClearBits(bridge_events, WIFI_READY | UART_ACTIVITY);
     }
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
@@ -197,9 +199,13 @@ static void uart_to_udp(void *arg)
         if (count <= 0) continue;
         atomic_fetch_add(&uart_rx_bytes, count);
         xEventGroupSetBits(bridge_events, UART_ACTIVITY);
-        for (int i = 0; i < destination_count; i++) {
+        struct sockaddr_in discovered;
+        bool paired = discovery_destination(&discovered);
+        int targets = paired ? 1 : destination_count;
+        for (int i = 0; i < targets; i++) {
+            const struct sockaddr_in *target = paired ? &discovered : &destinations[i];
             int sent = sendto(udp_socket, buffer, count, 0,
-                              (struct sockaddr *)&destinations[i], sizeof(destinations[i]));
+                              (const struct sockaddr *)target, sizeof(*target));
             if (sent != count) {
                 atomic_fetch_add(&udp_tx_errors, 1);
             } else atomic_fetch_add(&udp_tx_packets, 1);
@@ -224,7 +230,9 @@ static void udp_to_uart(void *arg)
         // Allow configured GCS hosts only. Their source ports may differ from
         // their listening ports. This is an allowlist, not authentication.
         bool allowed = false;
-        for (int i = 0; i < destination_count; i++) {
+        struct sockaddr_in discovered;
+        if(discovery_destination(&discovered)) allowed=source.sin_addr.s_addr==discovered.sin_addr.s_addr;
+        else for (int i = 0; i < destination_count; i++) {
             if (source.sin_addr.s_addr == destinations[i].sin_addr.s_addr) allowed = true;
         }
         if (allowed && count > 0) {
@@ -253,6 +261,7 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(result);
     settings_init();
+    discovery_init();
     gpio_config_t button = {.pin_bit_mask = 1ULL << 28, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
     ESP_ERROR_CHECK(gpio_config(&button));
     ESP_ERROR_CHECK(esp_netif_init());
@@ -301,6 +310,7 @@ void app_main(void)
     configASSERT(xTaskCreate(udp_to_uart, "udp_uart", 4096, NULL, 5, NULL) == pdPASS);
     configASSERT(xTaskCreate(report_status, "status", 3072, NULL, 2, NULL) == pdPASS);
     settings_web_start();
+    discovery_start();
     configASSERT(xTaskCreate(network_manager, "network", 4096, NULL, 3, NULL) == pdPASS);
     configASSERT(xTaskCreate(usb_console, "usb_console", 3072, NULL, 1, NULL) == pdPASS);
     bridge_ota_start_health_check();

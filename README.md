@@ -453,3 +453,33 @@ RF capacity, real OTA image validation or flight testing.
 Run `python gateway/simulator.py --count 10 --port 0` for automated checks, or add
 `--serve --port 8091` for a healthy dashboard until Ctrl+C. See the gateway guide for
 the complete [simulator workflow](gateway/README.md#isolated-multi-drone-simulator).
+
+### Automatic gateway discovery and pairing - 2026-10-21
+
+Firmware 0.4.0 adds opt-in gateway pairing with automatic authenticated endpoint
+resolution and unchanged manual destinations as fallback. Unpaired modules announce
+on LAN UDP 14620; only a gateway explicitly paired through the authenticated module
+API can supply an accepted endpoint. A fresh nonce and HMAC bind the module MAC,
+gateway identity, source address and ports. Discovered destinations stay fixed until
+Wi-Fi reconnection or reboot. New pairing storage is separate from the original NVS
+settings blob. The gateway adds a Discovery page, candidate announcements, persistent
+identity/approved mappings and local token-protected pairing APIs.
+
+Live tests covered OTA installation/confirmation, unpaired manual routing, explicit
+pairing, authenticated discovery, manual fallback with the listener unavailable,
+rejection of invalidly signed replies, and rediscovery when the authentic listener
+returned. Gateway identity and approved mapping persisted through gateway restart.
+Manual fallback settings and both app control policies remained unchanged. Pairing
+status is visible in both web interfaces. Tests use the existing single disarmed drone;
+DHCP address changes, VLAN discovery and multiple physical gateways remain untested.
+The first release requires module DHCP reservations/current inventory IPs; it does not
+implement automatic module-address migration or redundant-gateway failover.
+
+Validation summary: firmware and both web scripts built/checked successfully; all 52
+Python gateway tests passed. The final bounded-parser firmware was installed by the
+sequential OTA queue, confirmed in its new slot and automatically rediscovered the same
+paired gateway without re-enrollment. The real ESP32 rejected two forged HMAC responses
+and retained manual fallback, then selected the genuine gateway when its listener
+returned. Both app routes resumed with their original control policies and zero gateway
+receive/reject/send errors at the final check. No drone commands were issued by these
+checks. Module/gateway pairing identities and private logs remain Git-ignored.
