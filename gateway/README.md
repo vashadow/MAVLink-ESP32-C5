@@ -42,3 +42,6 @@ Run regression checks with:
 ```powershell
 python -m unittest discover -s gateway -p "test_*.py" -v
 ```
+
+Firmware 0.3.3 adds the connected access point BSSID to the dashboard and cached API.
+Older firmware displays `--`; stale/offline cards retain the last known BSSID as stale data.

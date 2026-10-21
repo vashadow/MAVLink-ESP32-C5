@@ -279,3 +279,18 @@ were inspected. A physical router outage/reconnection test remains outstanding.
 See [gateway/README.md](gateway/README.md) for the local read-only inventory and status
 dashboard. This first management layer uses the device HTTP API and leaves existing
 MAVLink/ground-station connections in place. It does not yet route telemetry or commands.
+
+### Access-point diagnostics (0.3.3)
+
+While connected to a router, `GET /api/status` includes `bssid`, the associated AP radio's
+MAC address formatted as uppercase colon-separated hexadecimal. The device Status tab
+and gateway dashboard show it alongside signal/channel information. Compare it with your
+router/mesh controller's radio BSSIDs to identify the serving node; it may differ from the
+node's printed chassis MAC. It is omitted when disconnected or in recovery AP mode.
+This diagnostic does not change association, roaming, or band selection. Older firmware
+without the field displays an unavailable value in the gateway.
+
+0.3.3 validation: build and JavaScript checks passed; four gateway integration tests
+passed including BSSID passthrough. Wi-Fi installation was confirmed on the module,
+live authenticated API format checks passed, and both device/gateway displays showed
+the same associated AP BSSID. No association or roaming settings were changed.

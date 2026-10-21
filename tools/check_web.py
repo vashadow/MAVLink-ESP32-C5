@@ -3,6 +3,7 @@ import argparse
 import copy
 import http.client
 import json
+import re
 from pathlib import Path
 import time
 
@@ -41,6 +42,7 @@ def main():
     status = get("/api/status")
     assert status["connected"] and not status["recovery"]
     assert status["auto_recovery"] == config["auto_recovery"]
+    assert re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", status["bssid"])
     time.sleep(1)
     assert get("/api/status")["uart_rx_bytes"] > status["uart_rx_bytes"], "No UART traffic"
     print("PASS: connected status and increasing UART receive counter")

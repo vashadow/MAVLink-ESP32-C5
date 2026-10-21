@@ -92,6 +92,10 @@ static esp_err_t get_status(httpd_req_t *req)
     if (connected) {
         cJSON_AddNumberToObject(j, "channel", ap.primary);
         cJSON_AddNumberToObject(j, "rssi", ap.rssi);
+        char bssid[18];
+        snprintf(bssid, sizeof(bssid), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5]);
+        cJSON_AddStringToObject(j, "bssid", bssid);
     }
     esp_netif_ip_info_t ip = {0};
     esp_netif_t *netif = esp_netif_get_handle_from_ifkey(bridge_in_recovery() ? "WIFI_AP_DEF" : "WIFI_STA_DEF");

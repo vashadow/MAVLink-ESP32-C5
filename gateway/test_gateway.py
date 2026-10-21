@@ -23,7 +23,7 @@ class GatewayTests(unittest.TestCase):
                 self.end_headers()
                 body = b'not-json' if owner.mode == 'invalid' else json.dumps({
                     'connected': True, 'uart_rx_bytes': owner.counter, 'uptime_seconds': owner.uptime,
-                    'firmware_version': 'test', 'password': 'must-not-leak',
+                    'firmware_version': 'test', 'bssid': '02:00:00:00:00:01', 'password': 'must-not-leak',
                     'access_key': 'test-password'}).encode()
                 self.wfile.write(body)
             def log_message(self, *_args): pass
@@ -43,6 +43,7 @@ class GatewayTests(unittest.TestCase):
         self.fleet.poll(self.device)
         snapshot = self.fleet.snapshot()
         self.assertTrue(snapshot['devices'][0]['online'])
+        self.assertEqual(snapshot['devices'][0]['status']['bssid'], '02:00:00:00:00:01')
         self.assertNotIn('test-password', json.dumps(snapshot))
         self.assertNotIn('must-not-leak', json.dumps(snapshot))
         self.mode = 'auth'
