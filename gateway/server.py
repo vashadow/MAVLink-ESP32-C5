@@ -9,8 +9,10 @@ from fleet import Fleet, load_devices
 from inventory import InventoryManager, InventoryError, ConflictError
 
 
-def make_server(fleet, port=8090, management=None):
+def make_server(fleet, port=8090, management=None, read_only=False, simulation=False):
     html = Path(__file__).with_name('index.html').read_bytes()
+    if simulation:
+        html = html.replace(b'<h1>MAVLink Fleet Gateway</h1>', b'<h1>SIMULATION ONLY - Fleet Gateway</h1><p>Isolated loopback lab. Synthetic drones. Inventory and firmware writes are disabled.</p>')
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
@@ -52,6 +54,9 @@ def make_server(fleet, port=8090, management=None):
                 self.json_reply(404, {'error':'Not found.'})
 
         def do_POST(self):
+            if read_only:
+                self.json_reply(403, {'error':'Simulation dashboard is read-only.'})
+                return
             if management is None:
                 self.send_error(501)
                 return

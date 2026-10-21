@@ -318,3 +318,55 @@ the gateway, and UDP source IP/port identifies an endpoint rather than authentic
 an application process. Keep the module configured to send telemetry only through the
 gateway. Monitor-only app heartbeats no longer reach the aircraft; retain an appropriate
 control-capable GCS if your aircraft configuration expects them.
+
+## Isolated multi-drone simulator
+
+Run from the repository root with Python 3.11+ (standard library only):
+
+```powershell
+python gateway/simulator.py --count 10 --port 0
+```
+
+This runs six integration scenarios, prints a JSON pass report and exits nonzero if
+an assertion fails. `--port 0` picks an unused loopback dashboard port. To leave a
+healthy ten-drone demo running for dashboard inspection instead:
+
+```powershell
+python gateway/simulator.py --serve --count 10 --port 8091
+```
+
+Open the printed URL, choose Health & alerts, and stop with Ctrl+C. The dashboard is
+clearly marked **SIMULATION ONLY** and all write requests are denied. It uses the same
+gateway manager, router, health observer and firmware queue as the real gateway.
+`--serve` does not inject failures; run the default scenario mode for automated faults.
+The supported fleet size is 3-100 (default 10); ten is the validated scenario count.
+
+Isolation is built into the launcher: it accepts no inventory, IP, destination or
+firmware-file arguments. It generates temporary inventory/keys, ephemeral UDP app and
+module ports, local HTTP module servers, and a separate gateway bound exclusively to
+127.0.0.1. Dashboard port 8090 is refused to avoid the real gateway. The simulation
+never reads `local.inventory.json`, the real device key or a built firmware binary.
+All configuration writes from the demo dashboard are blocked, preventing LAN targets
+from being added there. No real service is restarted or reconfigured. Temporary data
+and sockets are cleaned up on normal completion or Ctrl+C; forced process termination
+can leave a temporary folder for OS/manual cleanup.
+
+Scenario checks:
+
+1. Ten unique flight-controller system IDs with fresh heartbeats.
+2. A targeted parameter-read datagram reaches only its intended module.
+3. Monitor-only uplink is blocked while telemetry still reaches that app.
+4. Duplicate system ID warnings appear on both routes, then clear after expiry.
+5. One module disconnects and recovers while the other modules remain online.
+6. Device one confirms simulated firmware before device two uploads; device two
+   rejects its upload and device three is skipped.
+
+The synthetic HEARTBEAT and parameter-read frames exercise routing, not flight dynamics
+or autopilot behavior. Module HTTP status and OTA confirmation use simplified timing.
+The descriptor fixture is intentionally **not flashable firmware** and stays in memory;
+it is sent only to generated simulated HTTP endpoints. This does not replace hardware,
+radio capacity, real flash validation, failsafe or flight testing.
+
+`test_simulator.py` includes the ten-module scenarios in the normal regression suite,
+checks loopback binding/read-only UI/port refusal, and verifies cleanup. Existing router
+tests additionally cover broadcast access enforcement and byte preservation.
