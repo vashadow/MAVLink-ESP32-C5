@@ -25,7 +25,10 @@ def port(value):
 
 
 def load_routing(path, devices):
-    config = json.loads(path.read_text(encoding='utf-8-sig')).get('routing')
+    return parse_routing(json.loads(path.read_text(encoding='utf-8-sig')).get('routing'), devices)
+
+
+def parse_routing(config, devices):
     if config is None:
         return None
     if not isinstance(config, dict):

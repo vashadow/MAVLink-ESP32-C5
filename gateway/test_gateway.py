@@ -62,14 +62,14 @@ class GatewayTests(unittest.TestCase):
 
     def test_rates_reset_on_reboot(self):
         # Windows can return identical monotonic timestamps for adjacent fast polls.
-        with patch('server.time.monotonic', return_value=10):
+        with patch('fleet.time.monotonic', return_value=10):
             self.fleet.poll(self.device)
         self.counter = 200
-        with patch('server.time.monotonic', return_value=20):
+        with patch('fleet.time.monotonic', return_value=20):
             self.fleet.poll(self.device)
         self.assertEqual(self.fleet.snapshot()['devices'][0]['rates']['uart_rx_bytes_per_second'], 10)
         self.counter, self.uptime = 10, 1
-        with patch('server.time.monotonic', return_value=30):
+        with patch('fleet.time.monotonic', return_value=30):
             self.fleet.poll(self.device)
         self.assertIsNone(self.fleet.snapshot()['devices'][0]['rates'])
 

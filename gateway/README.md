@@ -2,7 +2,8 @@
 
 A local device-management dashboard with optional transparent two-way UDP routing.
 It polls the existing ESP32 HTTP status API. Without a `routing` configuration, it
-remains a read-only monitor and direct ground-station connections continue unchanged.
+does not relay UDP and direct ground-station connections continue unchanged. The
+Inventory editor can manage gateway configuration independently.
 
 Requires Python 3.10+; only the standard library is used.
 
@@ -16,13 +17,14 @@ Requires Python 3.10+; only the standard library is used.
 python gateway/server.py --config gateway/local.inventory.json
 ```
 
-Open http://127.0.0.1:8090. Stop the process with Ctrl+C. Inventory changes require a
-restart. Polling runs every three seconds after each batch, with up to eight concurrent
+Open http://127.0.0.1:8090. Stop the process with Ctrl+C. Inventory edits use saved drafts and an explicit Apply step; a gateway restart is
+not required. Polling runs every three seconds after each batch, with up to eight concurrent
 requests and a two-second timeout per device. This is a prototype, not a validated
 100-device capacity claim. The dashboard and `GET /api/v1/devices` read cached results
 and never return keys. A failed poll marks the last successful sample stale; rates reset
-after disconnects, counter decreases and detected module restarts. The read-only API
-rejects POST, and the server binds only to loopback. Mobile/LAN access needs gateway
+after disconnects, counter decreases and detected module restarts. The monitoring
+API is read-only; inventory mutation endpoints require a local session token. The
+server binds only to loopback. Mobile/LAN access needs gateway
 authentication and transport security before broader exposure.
 
 An inventory ID identifies the registered address, not a verified physical module or
@@ -33,7 +35,7 @@ the gateway does not certify telemetry quality or flight readiness.
 
 Scope: inventory, reachability, last successful poll, firmware/slot/confirmation, Wi-Fi
 signal/channel/recovery policy, uptime and bridge counters/rates. No updates, reboot,
-configuration writes, originated aircraft commands, discovery or redundant-gateway
+module configuration writes, originated aircraft commands, discovery or redundant-gateway
 control are implemented yet. Optional routing forwards configured ground stations
 in both directions; it does not interpret or originate MAVLink commands. Credentials and the inventory remain local files; they are
 not encrypted at rest. Operate only on a trusted computer/network.
@@ -49,7 +51,7 @@ Older firmware displays `--`; stale/offline cards retain the last known BSSID as
 
 ## Two-way UDP routing
 
-Routing is opt-in through the local inventory. The HTTP API/dashboard stays read-only.
+Routing is opt-in through the local inventory. Monitoring stays read-only; the Inventory editor changes local gateway configuration.
 An example with one module and two apps is in `routing.example.json`. Replace the
 example PC/module addresses before enabling it. No firmware upgrade is needed.
 
@@ -112,3 +114,54 @@ are ignored under `build/private-logs/`; they are not published to GitHub.
 Live bench validation on 2026-10-21: one module through the gateway to Mission Planner
 and Skybrush; operator confirmed parameter reads in both. Both unicast reply paths
 and Skybrush broadcast forwarding were observed without gateway socket errors.
+
+## Inventory management
+
+Use **Inventory** to add, name, edit or remove registered modules, configure their UDP
+routes and run **Test connectivity** against a saved draft. Device IDs are stable;
+rename the display name instead. To start empty, create `local.inventory.json` containing
+`{"devices":[]}` and run the gateway, then add devices through the dashboard.
+
+**Save device draft** and **Save listener draft** persist edits without changing active
+polling or routes. A new device requires its current ESP32 access password. Existing
+password fields stay blank: blank retains the saved credential. Saving a gateway
+password does not change the ESP32 password. Passwords never appear in inventory GET
+responses or the UI; newly entered credentials use versioned files in `private/keys/`.
+The browser keeps entered values only until save/cancel, not in local storage.
+
+**Apply saved draft** activates the complete saved inventory. The confirmation warns of
+possible interruption. Unchanged routing continues using the existing sockets and
+counters (including name/password-only inventory edits). Changed routing is validated,
+checked for occupied ports, then replaced; brief telemetry interruption is possible.
+On failure the manager attempts to restore the previous route and configuration, and
+reports a failure if routing could not be restored. Simulated occupied-port, backup and
+configuration-write failures are covered by tests. A successful local Apply does not
+write ESP32 settings, create firewall rules, reconnect ground-station software, or prove
+a new module/GCS endpoint is reachable. Configure those separately before activation.
+
+**Discard draft** returns to active configuration. Revisions reject stale saves/applies
+from another browser. Pending drafts survive gateway restart alongside the active
+inventory as `local.inventory.draft.json`; restart loads only active configuration.
+Private backups of active inventory are kept in `private/backups/`. Backup JSON contains
+key-file references, not plaintext passwords. To recover manually, stop the gateway,
+copy the chosen backup's contents to the original active inventory file, retain its
+original base directory/key files, and restart. Versioned private keys are retained even
+after draft discard/device removal so backups remain usable; cleanup is currently manual.
+Secrets are not encrypted at rest. Existing external key-file references still work.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1/session` | Obtain a local write-session token |
+| `GET /api/v1/inventory` | Redacted active/draft inventory, revision and pending state |
+| `POST /api/v1/inventory/draft` | Save `{revision, devices, routing}`; optional per-device `password` |
+| `POST /api/v1/inventory/test` | Test saved-draft `{id}` through the ESP32 status API |
+| `POST /api/v1/inventory/apply` | Activate saved draft with `{revision}` |
+| `POST /api/v1/inventory/discard` | Reset draft with `{revision}` |
+
+POST requires `Content-Type: application/json`, a fixed length body and `X-Gateway-Token`
+from the current session endpoint. Browser origins must match the local dashboard; Host
+must match its loopback address/port. These are CSRF/DNS-rebinding protections, **not**
+user authentication or protection against other trusted-computer processes. No CORS is
+enabled. Keep this service on loopback until proper gateway authentication/TLS is added.
+Connectivity tests, like periodic polling, can confirm a pending module OTA image because
+they use its authenticated status endpoint. They do not arm, reboot or configure it.

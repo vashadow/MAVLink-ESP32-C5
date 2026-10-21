@@ -332,3 +332,22 @@ selection in this setup, not a complete comparison of every available candidate.
   byte-preserving forwarding, per-module return isolation, broadcast behavior,
   unknown-source/oversize rejection and occupied-port failure. Actual hardware
   validation remains one module, with no flight/load/redundancy qualification.
+
+### Gateway inventory management - 2026-10-21
+
+The Inventory dashboard now supports add/edit/remove, saved-draft connectivity tests,
+per-device ground-station routes, shared listeners and explicit Apply/Discard. New
+credentials are versioned private files and are never returned to the browser. Revision
+checks protect against stale edits; local session/origin checks protect write endpoints.
+Unchanged routes retain their live sockets/counters during Apply. Changed routes may
+briefly interrupt telemetry; failures attempt to restore the previous inventory/routes.
+
+Validation covers draft/active isolation, credential retention/redaction, empty inventory,
+port conflicts, backup/persistence failures and HTTP write protections. On the live
+module, draft save/connectivity/equivalent Apply succeeded with credentials redacted and
+routing counters continuing. The browser connectivity and unchanged-save flows passed.
+No module settings or firmware were changed; both existing GCS routes remain active.
+
+The final gateway regression suite passed 19 tests, including protection against
+browser-supplied credential-file paths. Inventory/draft/key/backup files remain private
+and Git-ignored. The active inventory has no pending changes after live verification.
