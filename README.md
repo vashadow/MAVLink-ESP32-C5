@@ -294,3 +294,22 @@ without the field displays an unavailable value in the gateway.
 passed including BSSID passthrough. Wi-Fi installation was confirmed on the module,
 live authenticated API format checks passed, and both device/gateway displays showed
 the same associated AP BSSID. No association or roaming settings were changed.
+
+### Connection-time AP selection (0.3.4)
+
+Station configuration now uses `WIFI_ALL_CHANNEL_SCAN` and
+`WIFI_CONNECT_AP_BY_SIGNAL`. At connection time the driver scans all channels in the
+configured band and prioritizes matching APs by signal strength rather than stopping
+at the first match. Saved SSID, credentials, authentication requirements and band
+selection are retained. AP compatibility, availability and connection failures can
+still affect which candidate connects; strongest selection is not a roaming guarantee.
+Full scans can take longer than fast scans. No periodic scans, forced handoffs or
+roaming thresholds are added. Use the displayed BSSID/RSSI to inspect the association.
+A connected module remains on its AP until disconnection or restart; reconnect attempts
+use this configured policy. Physical comparison with multiple APs remains a field test.
+
+0.3.4 bench validation: build and OTA confirmation passed; saved settings were
+unchanged and authenticated API/traffic checks passed. After restart, association
+changed from channel 64 at approximately -88 dBm to another AP on channel 161 at
+approximately -36 dBm. The gateway reported the new BSSID. This demonstrates improved
+selection in this setup, not a complete comparison of every available candidate.

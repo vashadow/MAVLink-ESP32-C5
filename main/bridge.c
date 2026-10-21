@@ -268,6 +268,10 @@ void app_main(void)
     strlcpy((char *)wifi.sta.ssid, bridge_settings.ssid, sizeof(wifi.sta.ssid));
     strlcpy((char *)wifi.sta.password, bridge_settings.password, sizeof(wifi.sta.password));
     wifi.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    // On connection, consider all matching APs in the configured band rather than
+    // stopping at the first match. This does not trigger scans/roaming while linked.
+    wifi.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wifi.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     if (bridge_settings.ssid[0]) ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi));
     ESP_ERROR_CHECK(esp_wifi_start());
