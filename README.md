@@ -391,3 +391,11 @@ firmware comparisons excluding offline data, bounded history/reload and storage 
 retries. JavaScript syntax and tracked-file secret checks passed. Live C5 health showed
 one online module, active UART, both ground-station directions recent and no alerts.
 No physical disconnection or router outage was induced for this change.
+
+Live disconnect/recovery follow-up (2026-10-21): rebooted only the ESP32 using its
+module API. The health page raised an offline alert at 17:22:27 America/New_York,
+counted one status disconnect, then recorded recovery and cleared the alert at
+17:22:39. The first recovered sample appeared about 19 seconds after the reboot
+request. UART activity and both directions of Skybrush/Mission Planner traffic resumed;
+gateway receive/reject/send errors remained zero. No router outage or aircraft reboot
+was performed. Private screenshots and status samples captured both alert and recovery.
