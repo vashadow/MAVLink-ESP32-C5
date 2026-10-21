@@ -242,3 +242,44 @@ reboots a module or changes routing. Thresholds are fixed in this first version.
 
 History write failures leave monitoring active and retry on subsequent evaluations;
 the dashboard reports the storage error without exposing private paths or credentials.
+
+## Passive MAVLink drone identification
+
+The health dashboard now separates module availability from flight-controller heartbeat
+availability. Each accepted module UDP source has an independent bounded stream observer
+for MAVLink 1/2 HEARTBEAT (message 0, CRC extra 50). Split and combined frames are supported.
+Only CRC-valid, nonzero system IDs from flight-controller component 1, MAVLink heartbeat
+version 3, and non-GCS/non-invalid-autopilot heartbeats create aircraft records. Other
+components and all ground-station ingress are excluded. Unknown vehicle/autopilot enums
+remain visible numerically. Other MAVLink messages continue through untouched.
+
+Health displays system/component ID, vehicle/autopilot type, armed state and heartbeat
+age. A heartbeat is fresh for 5 seconds; older state is explicitly stale. No fresh
+heartbeat raises `heartbeat_missing` after the initial grace period even if ESP32 status
+remains online. Up to 16 aircraft identities are kept per route. Partial frames reset
+after a 5-second ingress gap; UDP loss/reordering can delay parsing until resynchronization.
+
+Fresh heartbeats with the same system ID on different module routes raise an error on
+both routes (`duplicate_system_id`). Multiple fresh IDs on one route raise
+`multiple_aircraft`. Stale identities do not maintain duplicate warnings. A redundant
+link to the same aircraft also produces a duplicate warning: the observer cannot tell
+that case from two aircraft with conflicting IDs. Warnings are informational and do
+not block, rewrite or reroute commands. Resolve ID conflicts before commanding a fleet.
+
+The first unambiguous observed system ID per inventory device is saved privately in
+`gateway/private/drone-identities.json`; later differences raise `identity_changed`.
+This baseline survives restarts and is not replaced automatically. It is a learned
+reference, not an operator-approved pairing or a unique physical aircraft identifier.
+Two aircraft using the same system ID cannot be distinguished by this feature. For an
+intentional reassignment, stop the gateway, edit/remove that device's baseline entry in
+the private JSON and restart; a pairing editor is future work. Removed inventory IDs
+retain their baselines so reusing an ID does not silently discard the reference.
+
+Signed frames pass through byte-for-byte. The observer checks CRC, not cryptographic
+signatures, and reports `signature_verified=false`. Identity is telemetry evidence,
+not an authentication boundary. The module firmware needs no update for this feature.
+Router snapshots expose `routes[].mavlink`; health snapshots include per-device
+`aircraft` and `expected_system_id`, plus identity alerts/events.
+
+Protocol references: [packet serialization](https://mavlink.io/en/guide/serialization.html)
+and [HEARTBEAT definition](https://mavlink.io/en/messages/common.html#HEARTBEAT).

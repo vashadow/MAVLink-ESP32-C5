@@ -11,6 +11,15 @@ from fleet import utc_now
 class HealthMonitor:
     def __init__(self, folder):
         self.path = Path(folder) / 'health-events.json'
+        self.identity_path = Path(folder) / 'drone-identities.json'
+        self.baselines = {}
+        self.identities_dirty = False
+        try:
+            saved = json.loads(self.identity_path.read_text())
+            if isinstance(saved, dict):
+                self.baselines = {k:v for k,v in saved.items() if isinstance(k,str) and type(v) is int and 1 <= v <= 255}
+        except (OSError, ValueError):
+            pass
         self.lock = threading.RLock()
         self.stop = threading.Event()
         self.records, self.active, self.events = {}, {}, []
@@ -46,6 +55,7 @@ class HealthMonitor:
         now = time.monotonic() if now is None else now
         with self.lock:
             alerts, devices, versions = {}, [], {}
+            systems = {}
             routing = fleet.get('routing', {})
             routes = {r['device_id']:r for r in routing.get('routes', [])}
             def alert(identity, kind, severity, message):
@@ -105,6 +115,23 @@ class HealthMonitor:
                             alert(identity, 'telemetry_stale', 'warning', 'No new UART bytes from the flight controller for 15 seconds.')
                 route = routes.get(identity)
                 clients = []
+                aircraft = (route or {}).get('mavlink', {}).get('aircraft', [])
+                responding = [a for a in aircraft if a['responding']]
+                if route and 'mavlink' in route:
+                    if not responding and now-rec['started'] >= 5:
+                        alert(identity, 'heartbeat_missing', 'warning', 'No fresh flight-controller heartbeat (5 second timeout). Module connectivity is separate.')
+                    if len(responding) > 1:
+                        alert(identity, 'multiple_aircraft', 'error', 'Multiple flight-controller system IDs are active on this module route.')
+                    if len(responding) == 1:
+                        observed = responding[0]['system_id']
+                        if identity not in self.baselines:
+                            self.baselines[identity] = observed
+                            self.identities_dirty = True
+                            self._event(identity, 'drone_identified', 'info', 'First observed flight-controller system ID: ' + str(observed) + '.')
+                        elif observed != self.baselines[identity]:
+                            alert(identity, 'identity_changed', 'error', 'Observed system ID ' + str(observed) + ' differs from first-observed baseline ' + str(self.baselines[identity]) + '.')
+                    for aircraft_item in responding:
+                        systems.setdefault(aircraft_item['system_id'], set()).add(identity)
                 if route:
                     down_age = self.age(route.get('last_downlink'))
                     if routing.get('running') and now-rec['started'] >= 15 and (down_age is None or down_age > 15):
@@ -114,7 +141,11 @@ class HealthMonitor:
                         clients.append({'id':client['id'], 'downlink':'recent' if da is not None and da <= 15 else 'idle',
                                         'uplink':'recent' if ua is not None and ua <= 15 else 'idle'})
                 devices.append({'id':identity, 'name':device['name'], 'status':'online' if fresh else 'offline' if attempted and not online else 'stale' if attempted else 'waiting',
-                                'sample_age_seconds':round(age,1) if age is not None else None, 'telemetry':telemetry, 'disconnects_2min':len(rec['drops']), 'clients':clients})
+                                'sample_age_seconds':round(age,1) if age is not None else None, 'telemetry':telemetry, 'disconnects_2min':len(rec['drops']), 'clients':clients, 'aircraft':aircraft, 'expected_system_id':self.baselines.get(identity)})
+            for system_id, owners in systems.items():
+                if len(owners) > 1:
+                    for identity in sorted(owners):
+                        alert(identity, 'duplicate_system_id', 'error', 'System ID ' + str(system_id) + ' is active on multiple module routes: ' + ', '.join(sorted(owners)) + '. Targeted commands may be ambiguous.')
             if routing.get('enabled') and not routing.get('running'):
                 alert(None, 'routing_stopped', 'error', 'Configured UDP routing is stopped.')
             if len(versions) > 1:
@@ -139,9 +170,12 @@ class HealthMonitor:
             self.view = {'devices':devices, 'alerts':list(alerts.values()), 'firmware_versions':versions,
                          'summary':{'registered':len(devices), 'online':sum(d['status']=='online' for d in devices),
                                     'alerts':len(alerts), 'errors':sum(a['severity']=='error' for a in alerts.values())}}
-            if self.dirty:
+            if self.dirty or self.identities_dirty:
                 try:
                     from inventory import atomic_json
+                    if self.identities_dirty:
+                        atomic_json(self.identity_path, self.baselines)
+                        self.identities_dirty = False
                     atomic_json(self.path, self.events)
                     self.dirty, self.persistence_error = False, None
                 except OSError:

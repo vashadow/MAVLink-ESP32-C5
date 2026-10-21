@@ -6,6 +6,7 @@ import json
 import select
 import socket
 import threading
+from mavlink_identity import Heartbeats
 
 MAX_DATAGRAM = 2048  # Matches the ESP32 UART uplink receive buffer.
 
@@ -92,6 +93,7 @@ class UdpRouter:
         self.sockets = {}
         self.routes = []
         self.module_peers = {}
+        self.observers = {}
         self.stats = {'rejected_packets': 0, 'oversized_packets': 0, 'receive_errors': 0,
                       'broadcast_packets': 0, 'broadcast_bytes': 0, 'last_broadcast': None}
         try:
@@ -104,6 +106,7 @@ class UdpRouter:
                          'uplink_packets': 0, 'uplink_bytes': 0,
                          'last_downlink': None, 'last_uplink': None, 'send_errors': 0, 'clients': []}
                 self.routes.append(route)
+                self.observers[config['device_id']] = Heartbeats()
                 self.module_peers[config['peer']] = route
                 for target in config['clients']:
                     sock = self._socket(bind, target['reply_port'])
@@ -152,6 +155,8 @@ class UdpRouter:
 
     def snapshot(self):
         with self.lock:
+            for route in self.routes:
+                route['mavlink'] = self.observers[route['device_id']].snapshot()
             return copy.deepcopy({'enabled': True, 'listen': self.endpoint,
                                   'broadcast_listen': self.broadcast_endpoint,
                                   'running': bool(self.thread and self.thread.is_alive() and not self.stop.is_set()),
@@ -197,6 +202,7 @@ class UdpRouter:
                         if route is None:
                             self.stats['rejected_packets'] += 1
                             continue
+                        self.observers[route['device_id']].feed(data)
                         route['downlink_packets'] += 1
                         route['downlink_bytes'] += len(data)
                         route['last_downlink'] = timestamp()

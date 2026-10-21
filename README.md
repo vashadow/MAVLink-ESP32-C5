@@ -399,3 +399,19 @@ counted one status disconnect, then recorded recovery and cleared the alert at
 request. UART activity and both directions of Skybrush/Mission Planner traffic resumed;
 gateway receive/reject/send errors remained zero. No router outage or aircraft reboot
 was performed. Private screenshots and status samples captured both alert and recovery.
+
+### Gateway MAVLink identification - 2026-10-21
+
+Added passive, CRC-checked MAVLink 1/2 flight-controller heartbeat identification to each
+module route. Health now shows system/component ID, vehicle/autopilot type, armed state
+and heartbeat age. New warnings cover missing heartbeats, duplicate system IDs across
+fresh routes, multiple active IDs on one route and changes from a persisted first-seen
+system-ID baseline. Baselines are informational, not hardware identity or authentication.
+Signed frames remain unchanged; their signatures are not verified by this observer.
+
+Live validation identified the existing aircraft as system 1/component 1, ArduPilot,
+Quadrotor, disarmed with fresh heartbeats, while both GCS routes remained active.
+Duplicate and identity-change scenarios were simulated; only one physical aircraft was
+available. The 41-test suite covers CRC rejection, split/combined v1/v2 frames, signed
+frame preservation, GCS/auxiliary exclusions, stale duplicate clearing, baseline
+persistence and module-only observation. No aircraft configuration or commands changed.

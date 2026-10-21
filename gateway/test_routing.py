@@ -57,6 +57,22 @@ class RouterTests(unittest.TestCase):
         snapshot = self.router.snapshot()
         self.assertTrue(all(r['downlink_packets']==3 and r['uplink_packets']==2 for r in snapshot['routes']))
 
+    def test_heartbeat_observed_only_from_module_and_forwarded_unchanged(self):
+        from test_identity import heartbeat
+        frame=heartbeat(42,v2=True,signed=True)
+        self.modules[0].sendto(frame[:8],self.router.endpoint)
+        self.modules[0].sendto(frame[8:],self.router.endpoint)
+        reply=None
+        for client in self.clients:
+            first,address=client.recvfrom(65535);second,_=client.recvfrom(65535)
+            if client is self.clients[0]:reply=address
+            self.assertEqual(first+second,frame)
+        rows=self.router.snapshot()['routes'][0]['mavlink']['aircraft']
+        self.assertEqual(rows[0]['system_id'],42)
+        self.clients[0].sendto(heartbeat(99),reply)
+        self.modules[0].recvfrom(65535)
+        self.assertEqual([x['system_id'] for x in self.router.snapshot()['routes'][0]['mavlink']['aircraft']],[42])
+
     def test_allowlisted_broadcast_fanout(self):
         data = b'GCS broadcast'
         self.broadcast_sender.sendto(data, self.router.broadcast_endpoint)
