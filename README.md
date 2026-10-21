@@ -368,6 +368,11 @@ resumed with both Skybrush and Mission Planner. Gateway receive/reject/send erro
 counters were zero at the post-update check. No aircraft commands were sent by the
 update service. Two HTTP module simulators verify that device two receives no upload
 until device one is confirmed; offline, wrong-version and unconfirmed outcomes stop
-later updates. Browser controls and metadata were inspected; the file picker and final
-confirmation interaction still need an operator check because browser automation stalled
-at its native confirmation dialog. The live update itself was completed via the API.
+later updates. The complete gateway regression suite passed 27 tests.
+
+A follow-up webpage test selected the local application binary with the file chooser,
+uploaded it for review, started the selected-device job and displayed its progress.
+The operator accepted the native browser confirmation because automation could not
+handle that dialog reliably. The job completed with the module online and firmware
+confirmed; telemetry routes resumed for both ground stations. This closes the browser
+upload/confirmation test gap. Multiple physical modules remain a future hardware test.
