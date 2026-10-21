@@ -88,6 +88,11 @@ class InventoryManager:
 
         from firmware import FirmwareUpdates
         self.updates = FirmwareUpdates(self)
+        from health import HealthMonitor
+        self.health = HealthMonitor(self.private)
+        self.health.seed_job(self.updates.snapshot()["job"])
+        self.health_worker = threading.Thread(target=self.health.run, args=(self,), daemon=True)
+        self.health_worker.start()
 
     @staticmethod
     def _start_fleet(devices, router):
@@ -97,6 +102,8 @@ class InventoryManager:
         return fleet, worker
 
     def close(self):
+        self.health.stop.set()
+        self.health_worker.join(timeout=5)
         self.updates.close()
         with self.lock:
             self.fleet.stop.set()

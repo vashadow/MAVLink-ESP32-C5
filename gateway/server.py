@@ -40,6 +40,8 @@ def make_server(fleet, port=8090, management=None):
                 self.send_body(200, html, 'text/html; charset=utf-8')
             elif path == '/api/v1/devices':
                 self.json_reply(200, fleet.snapshot())
+            elif management and path == '/api/v1/health':
+                self.json_reply(200, management.health.snapshot())
             elif management and path == '/api/v1/session':
                 self.json_reply(200, {'token':token})
             elif management and path == '/api/v1/firmware':

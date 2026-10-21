@@ -201,3 +201,44 @@ the previously staged image. Restart requires re-upload before starting a new jo
 Both POST endpoints require the same local session token, Host and Origin checks as
 inventory writes. Image staging alone never sends firmware to a module. Failed outcomes
 are deliberately treated as unverified even if the device may have received the image.
+
+## Fleet health and alerts
+
+The **Health & alerts** tab and read-only `GET /api/v1/health` report link health,
+active alerts, fresh firmware-version groups, per-app recent/idle traffic and the latest
+500 events (newest first). A background monitor evaluates every 3 seconds even with
+no browser open. Events persist under ignored `gateway/private/health-events.json`.
+This is private local history; it is not encrypted or an unlimited audit log.
+
+Defaults:
+
+- Module offline: most recent authenticated status poll failed. Authentication errors,
+  network failures and invalid responses can all cause this; it is not proof of RF loss.
+- Stale status: no fresh successful status within 15 seconds. Startup waits 15 seconds
+  for the first sample. Cached readings do not count toward Wi-Fi or firmware checks.
+- Stale telemetry: a fresh module's UART RX counter has not advanced for 15 seconds.
+  Missing counters mean unknown; a counter reset starts a new baseline.
+- Stale route: no module UDP ingress for 15 seconds after a route startup grace period.
+- Weak Wi-Fi: RSSI at or below -75 dBm; clears at -70 dBm to avoid threshold chatter.
+- Repeated disconnects: at least 3 observed online-to-offline status transitions within
+  the last 120 seconds. This window starts fresh after gateway restart.
+- Firmware: mixed versions across currently online, fresh devices, or pending module
+  firmware confirmation. Different versions are not automatically outdated versions.
+- Stopped routing: routing was configured but its worker is no longer running.
+
+Ground-station directions are recent if their gateway timestamps are within 15 seconds,
+otherwise idle. Idle uplink can be normal for a quiet app; it does not raise a disconnect
+alert. Successful UDP sends show socket activity, not app delivery acknowledgements.
+UART bytes do not prove valid MAVLink, GPS quality, aircraft health or flight readiness.
+
+Events record first connections, recoveries, new/cleared alert conditions, reported
+firmware-version changes and observed firmware-job state changes. Polling can skip brief
+intermediate update states; terminal states from a new completed job are recorded.
+An old terminal job is not replayed as a new update on gateway startup. Removal from
+inventory retires its alerts without inventing a recovery. Conditions that lose fresh
+evidence cease to be active; their history explicitly notes that evidence may be absent.
+Expected OTA reboots can generate offline/stale alerts. No alert sends aircraft commands,
+reboots a module or changes routing. Thresholds are fixed in this first version.
+
+History write failures leave monitoring active and retry on subsequent evaluations;
+the dashboard reports the storage error without exposing private paths or credentials.

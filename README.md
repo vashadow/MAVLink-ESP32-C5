@@ -376,3 +376,18 @@ The operator accepted the native browser confirmation because automation could n
 handle that dialog reliably. The job completed with the module online and firmware
 confirmed; telemetry routes resumed for both ground stations. This closes the browser
 upload/confirmation test gap. Multiple physical modules remain a future hardware test.
+
+### Gateway fleet health and alerts - 2026-10-21
+
+Added a Health & alerts dashboard and `/api/v1/health` with background monitoring of
+module reachability, stale status/UART/UDP activity, weak Wi-Fi with hysteresis, repeated
+status disconnects, mixed fresh firmware versions and pending firmware confirmation.
+App directions display recent/idle traffic independently. Informational alerts never
+send aircraft commands. The latest 500 transition/update events persist privately.
+
+Validation: 36 gateway tests passed, including disconnect/recovery deduplication,
+120-second disconnect windows, stale readings, counter resets, Wi-Fi thresholds,
+firmware comparisons excluding offline data, bounded history/reload and storage failure
+retries. JavaScript syntax and tracked-file secret checks passed. Live C5 health showed
+one online module, active UART, both ground-station directions recent and no alerts.
+No physical disconnection or router outage was induced for this change.
