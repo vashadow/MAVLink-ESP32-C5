@@ -35,6 +35,15 @@ class HealthMonitor:
             pass
         self._event(None, 'gateway_started', 'info', 'Health monitoring started; connection baselines are being established.')
 
+    def access_changes(self, old, new):
+        def policies(config):
+            return {(r['device_id'],c['id']):c.get('access','control') for r in (config or {}).get('routes',[]) for c in r['clients']}
+        before, after = policies(old), policies(new)
+        with self.lock:
+            for key in sorted(before.keys() | after.keys()):
+                if before.get(key) != after.get(key):
+                    self._event(key[0], 'app_access_changed', 'info', key[1] + ': ' + before.get(key,'not configured') + ' -> ' + after.get(key,'removed') + '.')
+
     def seed_job(self, job):
         if job:
             self.job_states = {(job['id'], row['id']):row['state'] for row in job.get('devices', [])}
@@ -139,7 +148,9 @@ class HealthMonitor:
                     for client in route.get('clients', []):
                         da, ua = self.age(client.get('last_downlink')), self.age(client.get('last_uplink'))
                         clients.append({'id':client['id'], 'downlink':'recent' if da is not None and da <= 15 else 'idle',
-                                        'uplink':'recent' if ua is not None and ua <= 15 else 'idle'})
+                                        'uplink':'recent' if ua is not None and ua <= 15 else 'idle',
+                                        'access':client.get('access','control'), 'blocked_packets':client.get('blocked_packets',0),
+                                        'last_attempt':client.get('last_attempt')})
                 devices.append({'id':identity, 'name':device['name'], 'status':'online' if fresh else 'offline' if attempted and not online else 'stale' if attempted else 'waiting',
                                 'sample_age_seconds':round(age,1) if age is not None else None, 'telemetry':telemetry, 'disconnects_2min':len(rec['drops']), 'clients':clients, 'aircraft':aircraft, 'expected_system_id':self.baselines.get(identity)})
             for system_id, owners in systems.items():

@@ -56,7 +56,7 @@ def normalized_routing(raw, devices):
     for route in parsed['routes']:
         result['routes'].append({'device_id':route['device_id'], 'module_port':route['peer'][1],
             'clients':[{'id':c['id'],'host':c['endpoint'][0], 'port':c['endpoint'][1],
-                        'reply_port':c['reply_port']} for c in route['clients']]})
+                        'reply_port':c['reply_port'], 'access':c['access']} for c in route['clients']]})
     if parsed['broadcast']:
         b = parsed['broadcast']
         result['broadcast'] = {'bind':b['bind'],'port':b['port'],
@@ -265,4 +265,5 @@ class InventoryManager:
             self.active, self.routing_config, self.router = draft, desired, new_router
             self.fleet, self.worker = new_fleet, new_worker
             self.last_apply_error = None
+            self.health.access_changes(old_routing, desired)
             return self.inventory()

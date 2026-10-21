@@ -61,7 +61,10 @@ def parse_routing(config, devices):
             if binding in bindings or endpoint in bindings:
                 raise ValueError('Routing sockets and client destinations must not overlap')
             bindings.add(binding)
-            clients.append({'id': name, 'endpoint': endpoint, 'reply_port': reply_port})
+            access = client.get('access', 'control')
+            if access not in ('monitor', 'control'):
+                raise ValueError('App access must be monitor or control')
+            clients.append({'id': name, 'endpoint': endpoint, 'reply_port': reply_port, 'access':access})
         if not 1 <= len(clients) <= 8:
             raise ValueError('Configure 1-8 clients per module')
         routes.append({'device_id': identity, 'peer': peer, 'clients': clients})
@@ -110,7 +113,8 @@ class UdpRouter:
                 self.module_peers[config['peer']] = route
                 for target in config['clients']:
                     sock = self._socket(bind, target['reply_port'])
-                    client = {'id': target['id'], 'endpoint': target['endpoint'],
+                    client = {'id': target['id'], 'endpoint': target['endpoint'], 'access':target.get('access','control'),
+                              'blocked_packets':0, 'last_attempt':None,
                               'reply_endpoint': sock.getsockname(), 'downlink_packets': 0,
                               'uplink_packets': 0, 'last_downlink': None, 'last_uplink': None,
                               'send_errors': 0}
@@ -163,6 +167,13 @@ class UdpRouter:
                                   **self.stats, 'routes': self.routes})
 
     def _uplink(self, data, route, client=None):
+        if client is None:
+            self.stats['rejected_packets'] += 1
+            return
+        client['last_attempt'] = timestamp()
+        if client['access'] != 'control':
+            client['blocked_packets'] += 1
+            return
         try:
             self.module_socket.sendto(data, route['module_endpoint'])
         except OSError:
@@ -228,5 +239,6 @@ class UdpRouter:
                         self.stats['broadcast_bytes'] += len(data)
                         self.stats['last_broadcast'] = timestamp()
                         for destination in self.routes:
-                            sender = next((c for c in destination['clients'] if c['endpoint'] == source), None)
+                            sender = next((c for c in destination['clients'] if c['endpoint'] == source or
+                                           (source[0] == '127.0.0.1' and c['endpoint'] == (self.endpoint[0], source[1]))), None)
                             self._uplink(data, destination, sender)

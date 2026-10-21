@@ -32,6 +32,19 @@ class InventoryTests(unittest.TestCase):
         view=self.manager.inventory()
         return {'revision':view['revision'],**copy.deepcopy(view['draft'])}
 
+    def test_access_policy_persists_validates_and_logs_after_apply(self):
+        module, app = self.enable_route()
+        self.addCleanup(module.close)
+        self.addCleanup(app.close)
+        body=self.body();body['routing']['routes'][0]['clients'][0]['access']='monitor'
+        view=self.manager.save(body)
+        self.assertEqual(self.manager.router.snapshot()['routes'][0]['clients'][0]['access'],'control')
+        self.manager.apply(view['revision'])
+        self.assertEqual(self.manager.router.snapshot()['routes'][0]['clients'][0]['access'],'monitor')
+        self.assertIn('app_access_changed',[e['kind'] for e in self.manager.health.snapshot()['events']])
+        body=self.body();body['routing']['routes'][0]['clients'][0]['access']='invalid'
+        with self.assertRaises(InventoryError):self.manager.save(body)
+
     def test_draft_apply_and_redaction(self):
         body=self.body();body['devices'][0].update(name='Renamed',password='replacement-password')
         view=self.manager.save(body)

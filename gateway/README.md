@@ -283,3 +283,38 @@ Router snapshots expose `routes[].mavlink`; health snapshots include per-device
 
 Protocol references: [packet serialization](https://mavlink.io/en/guide/serialization.html)
 and [HEARTBEAT definition](https://mavlink.io/en/messages/common.html#HEARTBEAT).
+
+## Ground-station access management
+
+In Inventory, edit a device and choose **App access** for each ground-station row:
+
+- **Monitor only** (`access: "monitor"`): module telemetry still flows to the app;
+  every app-to-module datagram is blocked, including parameter reads, heartbeats,
+  signed frames and commands. There is no read-request exception.
+- **Control allowed** (`access: "control"`): all app uplink bytes are forwarded unchanged.
+
+Save device draft, then Apply to activate the policy. Drafts alone change no routing.
+Apply may briefly restart changed routes; counters reset with router replacement.
+Existing configuration rows without `access` retain control for compatibility. New
+app rows in the dashboard default to monitor only. The API accepts only these two
+values. Access is per module/app route, so an app can control one module and monitor
+another. This is not exclusive control ownership or command arbitration.
+
+Both unicast reply sockets and broadcast ingress enforce the route's app policy.
+An allowlisted broadcast source must additionally match a registered app endpoint on
+that route; unmatched sources no longer fan out. For a specifically allowlisted
+127.0.0.1 source, a client on the gateway's bound LAN IP with the same source port is
+its local alias and uses the same policy. With a wildcard bind, use exact registered
+endpoints. Broadcast allowlisting alone does not grant control. A monitor-only sender
+can still broadcast to its separately control-enabled routes.
+
+Monitoring and Health display the active access mode, blocked-packet count and recent
+forwarded uplink. Health also shows the last accepted-source uplink attempt (including
+blocked attempts). Successful applies record policy additions, changes and removals as
+`app_access_changed` events. Blocked packets are counted, not logged individually.
+
+These controls cover gateway paths only. A direct app-to-module connection bypasses
+the gateway, and UDP source IP/port identifies an endpoint rather than authenticating
+an application process. Keep the module configured to send telemetry only through the
+gateway. Monitor-only app heartbeats no longer reach the aircraft; retain an appropriate
+control-capable GCS if your aircraft configuration expects them.

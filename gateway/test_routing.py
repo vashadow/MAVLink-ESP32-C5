@@ -73,9 +73,33 @@ class RouterTests(unittest.TestCase):
         self.modules[0].recvfrom(65535)
         self.assertEqual([x['system_id'] for x in self.router.snapshot()['routes'][0]['mavlink']['aircraft']],[42])
 
+    def test_monitor_blocks_unicast_and_broadcast_but_keeps_telemetry(self):
+        with self.router.lock:
+            self.router.routes[0]['clients'][0]['access']='monitor'
+        self.modules[0].sendto(b'telemetry',self.router.endpoint)
+        received,reply=self.clients[0].recvfrom(65535);self.assertEqual(received,b'telemetry')
+        self.clients[1].recvfrom(65535)
+        self.clients[0].sendto(b'parameter request',reply)
+        self.clients[0].sendto(b'broadcast',self.router.broadcast_endpoint)
+        self.assertEqual(self.modules[1].recvfrom(65535)[0],b'broadcast')
+        self.modules[0].settimeout(.2)
+        with self.assertRaises(socket.timeout):self.modules[0].recvfrom(65535)
+        c=self.router.snapshot()['routes'][0]['clients'][0]
+        self.assertEqual(c['blocked_packets'],2);self.assertEqual(c['uplink_packets'],0)
+        self.assertIsNotNone(c['last_attempt'])
+        self.clients[1].sendto(b'allowed',self.router.routes[0]['clients'][1]['reply_endpoint'])
+        self.assertEqual(self.modules[0].recvfrom(65535)[0],b'allowed')
+
+    def test_unmapped_allowlisted_broadcast_cannot_bypass_access(self):
+        self.broadcast_sender.sendto(b'unmapped',self.router.broadcast_endpoint)
+        for module in self.modules:
+            module.settimeout(.1)
+            with self.assertRaises(socket.timeout):module.recvfrom(65535)
+        self.assertGreaterEqual(self.router.snapshot()['rejected_packets'],2)
+
     def test_allowlisted_broadcast_fanout(self):
         data = b'GCS broadcast'
-        self.broadcast_sender.sendto(data, self.router.broadcast_endpoint)
+        self.clients[0].sendto(data, self.router.broadcast_endpoint)
         for module in self.modules:
             self.assertEqual(module.recvfrom(65535)[0], data)
         self.assertEqual(self.router.snapshot()['broadcast_packets'], 1)
