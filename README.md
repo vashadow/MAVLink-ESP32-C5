@@ -277,8 +277,9 @@ were inspected. A physical router outage/reconnection test remains outstanding.
 ## Gateway prototype
 
 See [gateway/README.md](gateway/README.md) for the local read-only inventory and status
-dashboard. This first management layer uses the device HTTP API and leaves existing
-MAVLink/ground-station connections in place. It does not yet route telemetry or commands.
+dashboard and optional two-way UDP MAVLink routing. Monitoring uses the device HTTP
+API; routing can be enabled separately without a firmware upgrade. See the gateway
+README for per-app reply ports, Skybrush broadcast handling and direct-link fallback.
 
 ### Access-point diagnostics (0.3.3)
 
@@ -313,3 +314,21 @@ unchanged and authenticated API/traffic checks passed. After restart, associatio
 changed from channel 64 at approximately -88 dBm to another AP on channel 161 at
 approximately -36 dBm. The gateway reported the new BSSID. This demonstrates improved
 selection in this setup, not a complete comparison of every available candidate.
+
+### Gateway two-way routing validation - 2026-10-21
+
+- Enabled the gateway's module listener, separate Skybrush/Mission Planner reply
+  sockets and allowlisted Skybrush broadcast ingress. No firmware update was needed.
+- Moved the module receive port to 14610, its only telemetry destination to PC:14600,
+  and cleared the secondary destination. Original direct-link settings were saved
+  privately before the change. Existing Wi-Fi/UART settings were retained.
+- Operator confirmed Mission Planner parameter refresh and Skybrush
+  `param SYSID_THISMAV` both succeeded through the gateway.
+- At that check, the gateway recorded 2,577 module datagrams forwarded to each app,
+  207 Mission Planner unicast uplinks, 4 Skybrush unicast uplinks and 396 Skybrush
+  broadcasts. No source/size rejects, receive errors or send errors were recorded.
+  Counts are socket observations, not packet-loss measurements or delivery guarantees.
+- Regression fixtures exercise two simulated module endpoints with two clients,
+  byte-preserving forwarding, per-module return isolation, broadcast behavior,
+  unknown-source/oversize rejection and occupied-port failure. Actual hardware
+  validation remains one module, with no flight/load/redundancy qualification.

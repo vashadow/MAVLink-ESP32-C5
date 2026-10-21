@@ -1,4 +1,4 @@
-"""Local fleet inventory and read-only ESP32 management status gateway."""
+"""Local fleet inventory/status gateway with optional transparent two-way UDP routing."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import copy
@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 import threading
 import time
+from routing import UdpRouter, load_routing
 
 FIELDS = {'connected', 'recovery', 'auto_recovery', 'ip', 'channel', 'rssi', 'bssid',
           'uart_rx_bytes', 'uart_tx_bytes', 'udp_rx_packets', 'udp_tx_packets',
@@ -48,8 +49,9 @@ def load_devices(path):
 
 
 class Fleet:
-    def __init__(self, devices, interval=3, timeout=2):
+    def __init__(self, devices, interval=3, timeout=2, router=None):
         self.devices = devices
+        self.router = router
         self.interval, self.timeout = interval, timeout
         self.lock = threading.Lock()
         self.stop = threading.Event()
@@ -106,7 +108,8 @@ class Fleet:
             rows = copy.deepcopy(list(self.rows.values()))
         for row in rows:
             row.pop('sampled_at', None)
-        return {'api_version': 1, 'generated_at': utc_now(), 'devices': rows}
+        return {'api_version': 1, 'generated_at': utc_now(), 'devices': rows,
+                'routing': self.router.snapshot() if self.router else {'enabled': False}}
 
     def run(self):
         with ThreadPoolExecutor(max_workers=min(8, len(self.devices))) as pool:
@@ -157,8 +160,19 @@ def main():
         devices = load_devices(args.config.resolve())
     except (OSError, ValueError, KeyError, TypeError):
         parser.error('Could not load inventory. Check unique IDs, IPv4 addresses, ports and private key files.')
-    fleet = Fleet(devices)
-    server = make_server(fleet, args.port)
+    router = None
+    try:
+        routing = load_routing(args.config.resolve(), devices)
+        if routing:
+            router = UdpRouter(**routing)
+        fleet = Fleet(devices, router=router)
+        server = make_server(fleet, args.port)
+    except (OSError, ValueError, KeyError, TypeError):
+        if router:
+            router.close()
+        parser.error('Could not start gateway. Check routing configuration and port availability.')
+    if router:
+        router.start()
     worker = threading.Thread(target=fleet.run, daemon=True)
     worker.start()
     print(f'Fleet dashboard: http://127.0.0.1:{server.server_port} ({len(devices)} registered)', flush=True)
@@ -168,6 +182,8 @@ def main():
         pass
     finally:
         fleet.stop.set()
+        if router:
+            router.close()
         server.server_close()
         worker.join(timeout=5)
 
