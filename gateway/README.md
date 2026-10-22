@@ -447,3 +447,27 @@ hex gateway ID, or empty for unpair), stored in a separate NVS namespace to pres
 settings-blob/rollback compatibility. Status adds `module_mac`, `local_port`,
 `discovery_enabled`, `paired_gateway`, `destination_source`, `discovered_gateway_ip`
 and `discovered_gateway_port`; no access keys are returned.
+
+### Reliability audit (firmware 0.4.1)
+
+Startup failures now stop previously started workers, and shutdown rejects new
+configuration changes and firmware jobs. A sequential update checks for shutdown
+again after preflight, before starting an upload. Interrupted jobs remain unverified;
+they are never automatically resumed. Invalid optional job/health history is ignored
+or filtered. Invalid saved gateway identity or pairing files stop startup without
+overwriting them: restore the private backup rather than silently changing trust.
+
+The local HTTP server limits concurrent requests to 16 and applies a five-second
+socket inactivity timeout before parsing headers. Excess connections are closed;
+deeply nested JSON is rejected. These limits do not replace the loopback binding or
+make this a public Internet service.
+
+Firmware 0.4.1 drops oversized incoming UDP datagrams instead of forwarding a
+truncated prefix to UART. Discovery replies from a previous Wi-Fi connection cannot
+reinstate an endpoint after reconnect. UDP telemetry still requires a trusted LAN.
+
+Run `python -m unittest discover -s gateway -p "test_*.py" -v` for the isolated
+gateway/simulator regression suite. GitHub Actions runs it on Windows and Linux;
+hardware OTA, radio behavior and the ESP-IDF firmware build require separate checks.
+One physical drone has been tested; simulation does not establish real fleet RF
+capacity, flight safety or redundant-gateway failover.

@@ -58,6 +58,9 @@ class Fleet:
                        last_attempt=None, status=None, rates=None, sampled_at=None)
 
     def poll(self, device):
+        # Queued pool work must not contact more modules during shutdown.
+        if self.stop.is_set():
+            return
         if self.stop.is_set():
             return
         started = time.monotonic()
@@ -79,7 +82,7 @@ class Fleet:
                           and (type(v) is not float or math.isfinite(v))}
         except (OSError, http.client.HTTPException):
             error = 'Device unreachable'
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             error = 'Invalid device response'
         finally:
             conn.close()

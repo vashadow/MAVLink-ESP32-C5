@@ -35,14 +35,22 @@ class GatewayDiscovery:
         from inventory import atomic_json
         self.manager=manager;self.stop=threading.Event();self.lock=threading.RLock()
         identity=manager.private/'gateway-identity.json';self.pair_path=manager.private/'gateway-pairings.json'
-        try:self.gateway_id=json.loads(identity.read_text())['id']
-        except (OSError,ValueError,KeyError):
-            self.gateway_id=uuid.uuid4().hex;atomic_json(identity,{'id':self.gateway_id})
+        if not identity.exists():
+            atomic_json(identity, {'id':uuid.uuid4().hex})
+        try:
+            saved_identity=json.loads(identity.read_text())
+            self.gateway_id=saved_identity['id']
+        except (ValueError,KeyError,TypeError):
+            raise ValueError('Invalid saved gateway identity; restore its private backup.') from None
         if not isinstance(self.gateway_id,str) or not re.fullmatch('[0-9a-f]{32}',self.gateway_id):raise ValueError('Invalid saved gateway identity')
-        try:self.pairs=json.loads(self.pair_path.read_text())
-        except (OSError,ValueError):self.pairs={}
-        if not isinstance(self.pairs,dict): self.pairs={}
-        self.pairs={k:v for k,v in self.pairs.items() if isinstance(k,str) and isinstance(v,str) and re.fullmatch('[0-9a-f]{12}',v)}
+        try:
+            self.pairs=json.loads(self.pair_path.read_text())
+        except FileNotFoundError:
+            self.pairs={}
+        except ValueError:
+            raise ValueError('Invalid saved gateway pairings; restore their private backup.') from None
+        if not isinstance(self.pairs,dict) or any(not isinstance(k,str) or not isinstance(v,str) or not re.fullmatch('[0-9a-f]{12}',v) for k,v in self.pairs.items()):
+            raise ValueError('Invalid saved gateway pairings; restore their private backup.')
         self.candidates={};self.running=False;self.error=None;self.sock=None
         self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
 
@@ -56,6 +64,7 @@ class GatewayDiscovery:
         from inventory import atomic_json, InventoryError, ConflictError, read_json
         if type(enabled) is not bool:raise InventoryError('Choose enabled or disabled.')
         with self.manager.lock:
+            self.manager._require_open()
             if self.manager.updates.busy:raise ConflictError('Wait for the firmware job before changing discovery.')
             bind=(self.manager.routing_config or {}).get('bind')
             if enabled and (not bind or bind=='0.0.0.0'):raise InventoryError('Set a specific gateway LAN IPv4 in routing first.')
@@ -77,6 +86,7 @@ class GatewayDiscovery:
     def pair(self,identity,unpair=False):
         from inventory import atomic_json,InventoryError,ConflictError
         with self.manager.lock:
+            self.manager._require_open()
             if self.manager.updates.busy:raise ConflictError('Wait for the firmware job before pairing.')
             if not unpair and not self.manager.active.get('discovery',{}).get('enabled'):raise InventoryError('Enable gateway discovery first.')
             device=next((d for d in load_devices(self.manager.path) if d['id']==identity),None)

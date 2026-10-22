@@ -483,3 +483,20 @@ and retained manual fallback, then selected the genuine gateway when its listene
 returned. Both app routes resumed with their original control policies and zero gateway
 receive/reject/send errors at the final check. No drone commands were issued by these
 checks. Module/gateway pairing identities and private logs remain Git-ignored.
+
+### Reliability audit - 2026-10-21
+
+Firmware 0.4.1 and the gateway received a focused reliability pass: startup/shutdown
+worker cleanup, cancellation before the next firmware upload, malformed optional
+history handling, preservation of damaged pairing identity files for recovery,
+bounded HTTP concurrency/timeouts, oversized UDP rejection and discovery reconnect
+race protection. Queued status polls stop contacting additional devices on shutdown.
+The local gateway regression suite now also runs in GitHub Actions on Windows/Linux.
+
+Local validation passed 60 regression tests, followed by the additional shutdown
+poll-queue test and fault suite. ESP-IDF 6.1 built 0.4.1, the gateway installed it
+sequentially, and the physical module confirmed its new OTA slot and rediscovered
+the same paired gateway. A fragmented oversized UDP probe was discarded by the
+network stack (IPv4 reassembly is disabled); it did not exercise the new application
+size-check branch. Dashboard JavaScript syntax and tracked-file secret checks passed.
+Real multi-drone RF capacity, flight behavior and gateway failover remain unverified.

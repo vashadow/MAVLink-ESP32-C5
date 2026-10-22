@@ -16,6 +16,7 @@
 static bool enabled = true;
 static char gateway_id[33], module_mac[13];
 static bool selected;
+static uint32_t connection_epoch;
 static struct sockaddr_in endpoint;
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -54,7 +55,7 @@ void discovery_init(void)
 
 void discovery_reset(void)
 {
-    portENTER_CRITICAL(&mux);selected=false;portEXIT_CRITICAL(&mux);
+    portENTER_CRITICAL(&mux);selected=false;connection_epoch++;portEXIT_CRITICAL(&mux);
 }
 
 bool discovery_destination(struct sockaddr_in *out)
@@ -108,6 +109,7 @@ static void discovery_task(void *arg)
         }
         struct sockaddr_in existing;
         if(discovery_destination(&existing)) {vTaskDelay(pdMS_TO_TICKS(1000));continue;}
+        portENTER_CRITICAL(&mux);uint32_t query_epoch=connection_epoch;portEXIT_CRITICAL(&mux);
         uint8_t random[16];char nonce[33];esp_fill_random(random,sizeof(random));
         for(int i=0;i<16;i++) snprintf(nonce+2*i,3,"%02x",random[i]);
         char request[224];int size=snprintf(request,sizeof(request),"{\"magic\":\"MAVGW1\",\"nonce\":\"%s\",\"mac\":\"%s\",\"gateway\":\"%s\",\"local_port\":%d}",nonce,module_mac,gateway_id,bridge_settings.local_port);
@@ -135,7 +137,15 @@ static void discovery_task(void *arg)
                     for(int i=0;i<32;i++) snprintf(expected+2*i,3,"%02x",digest[i]);
                     unsigned diff=0;for(int i=0;i<64;i++)diff|=expected[i]^sig->valuestring[i];valid=diff==0;
                 }
-                if(valid) {source.sin_port=htons(p->valueint);portENTER_CRITICAL(&mux);endpoint=source;selected=true;portEXIT_CRITICAL(&mux);}
+                if(valid) {
+                    source.sin_port=htons(p->valueint);
+                    portENTER_CRITICAL(&mux);
+                    // A reply queued before a disconnect cannot select an old endpoint
+                    // after the Wi-Fi event handler has invalidated this connection.
+                    valid=connection_epoch==query_epoch;
+                    if(valid) {endpoint=source;selected=true;}
+                    portEXIT_CRITICAL(&mux);
+                }
             }
             cJSON_Delete(j);
             if(valid) break;

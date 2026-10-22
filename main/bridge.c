@@ -215,7 +215,8 @@ static void uart_to_udp(void *arg)
 
 static void udp_to_uart(void *arg)
 {
-    uint8_t buffer[2048];
+    // One extra byte detects truncation without forwarding a partial datagram.
+    uint8_t buffer[2049];
     for (;;) {
         struct sockaddr_in source;
         socklen_t length = sizeof(source);
@@ -227,6 +228,10 @@ static void udp_to_uart(void *arg)
             continue;
         }
         atomic_fetch_add(&udp_rx_packets, 1);
+        if (count > 2048) {
+            ESP_LOGW(TAG, "Oversized UDP datagram dropped");
+            continue;
+        }
         // Allow configured GCS hosts only. Their source ports may differ from
         // their listening ports. This is an allowlist, not authentication.
         bool allowed = false;

@@ -41,12 +41,17 @@ class FirmwareUpdates:
         if self.history.exists():
             try:
                 self.job = json.loads(self.history.read_text())
+                if (not isinstance(self.job,dict) or not isinstance(self.job.get('id'),str)
+                        or type(self.job.get('active')) is not bool or not isinstance(self.job.get('devices'),list)
+                        or not 1 <= len(self.job['devices']) <= 100
+                        or any(not isinstance(r,dict) or not isinstance(r.get('id'),str) or not isinstance(r.get('state'),str) for r in self.job['devices'])):
+                    raise ValueError('Invalid saved job')
                 if self.job.get('active'):
                     self.job.update(active=False, state='interrupted', message='Gateway restarted. Update outcome is unverified; inspect the device before starting another job.')
                     for row in self.job['devices']:
                         if row['state'] not in ('confirmed', 'failed'):
                             row['state'] = 'unverified'
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, TypeError, RecursionError):
                 self.job = None
 
     @property
@@ -61,6 +66,7 @@ class FirmwareUpdates:
         from inventory import ConflictError
         metadata = inspect_image(data)
         with self.manager.lock:
+            self.manager._require_open()
             if self.busy:
                 raise ConflictError('Wait for the current firmware job to finish.')
             self.folder.mkdir(parents=True, exist_ok=True)
@@ -76,6 +82,7 @@ class FirmwareUpdates:
     def start(self, body):
         from inventory import ConflictError, InventoryError, atomic_json
         with self.manager.lock:
+            self.manager._require_open()
             if self.busy:
                 raise ConflictError('A firmware job is already running.')
             if not self.image or body.get('image_id') != self.image['id']:
@@ -99,7 +106,14 @@ class FirmwareUpdates:
                 raise
             self.stop.clear()
             self.thread = threading.Thread(target=self._run, args=(devices,data,image), daemon=True)
-            self.thread.start()
+            try:
+                self.thread.start()
+            except RuntimeError:
+                self.job.update(active=False, state='stopped', message='Update worker could not start; no devices were updated.')
+                for row in self.job['devices']:
+                    row.update(state='skipped', message='Update worker could not start.')
+                atomic_json(self.history, self.job)
+                raise InventoryError(self.job['message']) from None
             return self.snapshot()
 
     def _change(self, index=None, **values):
@@ -116,12 +130,16 @@ class FirmwareUpdates:
         return row['status'] if row['online'] else None
 
     def _update(self, index, device, data, image):
+        if self.stop.is_set():
+            raise ValueError('Gateway stopped. No further uploads will start.')
         self._change(index, state='preflight')
         before = self._status(device)
         slots = {'factory':'ota_0', 'ota_0':'ota_1', 'ota_1':'ota_0'}
         if not before or before.get('connected') is not True or before.get('firmware_slot') not in slots or before.get('firmware_pending_verify') is not False or before.get('reboot_pending') is not False:
             raise ValueError('Device must be reachable, router-connected and running confirmed firmware before updating.')
         expected = slots[before['firmware_slot']]
+        if self.stop.is_set():
+            raise ValueError('Gateway stopped. No further uploads will start.')
         self._change(index, state='uploading', previous_slot=before['firmware_slot'], expected_slot=expected)
         conn = http.client.HTTPConnection(device['host'], device['port'], timeout=30)
         try:
@@ -157,7 +175,8 @@ class FirmwareUpdates:
             message = str(error) if isinstance(error, ValueError) else 'Update could not be verified. Check device connectivity and gateway storage.'
             # Never expose HTTP response bodies, credentials or file-system errors.
             try:
-                self._change(failed, state='failed', message=message)
+                if self.job['devices'][failed]['state'] != 'confirmed':
+                    self._change(failed, state='failed', message=message)
                 for index in range(failed + 1, len(devices)):
                     self._change(index, state='skipped', message='Earlier device was not confirmed.')
                 self._change(state='stopped', message=message)
@@ -166,6 +185,9 @@ class FirmwareUpdates:
                     self.job.update(state='stopped', message='Job persistence failed. Inspect device; queue stopped.')
         finally:
             with self.manager.lock:
+                for row in self.job['devices']:
+                    if row['state']=='queued':
+                        row.update(state='skipped', message='Queue stopped before this device was updated.')
                 self.job['active'] = False
                 self.job['finished'] = utc_now()
                 try:
@@ -176,5 +198,5 @@ class FirmwareUpdates:
 
     def close(self):
         self.stop.set()
-        if self.thread:
+        if self.thread and self.thread.ident is not None:
             self.thread.join(timeout=35)

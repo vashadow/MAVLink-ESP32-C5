@@ -30,7 +30,10 @@ class HealthMonitor:
         try:
             saved = json.loads(self.path.read_text())
             if isinstance(saved, list):
-                self.events = saved[-500:]
+                self.events = [e for e in saved[-500:] if isinstance(e,dict)
+                               and all(isinstance(e.get(k),str) for k in ('at','kind','message'))
+                               and e.get('severity') in ('info','warning','error')
+                               and (e.get('device_id') is None or isinstance(e['device_id'],str))]
         except (OSError, ValueError):
             pass
         self._event(None, 'gateway_started', 'info', 'Health monitoring started; connection baselines are being established.')

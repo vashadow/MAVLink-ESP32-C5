@@ -140,9 +140,36 @@ class FirmwareTests(unittest.TestCase):
             self.assertEqual(job['devices'][1]['state'],'skipped')
 
     def test_restart_does_not_resume(self):
-        self.up.history.write_text(json.dumps({'active':True,'devices':[{'state':'verifying'}]}))
+        self.up.history.write_text(json.dumps({'id':'interrupted-job','active':True,'devices':[{'id':'one','state':'verifying'}]}))
         restored=FirmwareUpdates(self.manager)
         self.assertFalse(restored.busy);self.assertEqual(restored.job['state'],'interrupted');self.assertIsNone(restored.thread)
+
+    def test_shutdown_during_preflight_never_uploads(self):
+        def status(device):
+            self.up.stop.set()
+            return {'connected':True,'firmware_slot':'ota_0','firmware_pending_verify':False,'reboot_pending':False}
+        with patch.object(self.up,'_status',side_effect=status), patch('firmware.http.client.HTTPConnection') as transport:
+            job=self.start()
+        transport.assert_not_called()
+        self.assertEqual(job['state'],'stopped')
+        self.assertEqual(job['devices'][1]['state'],'skipped')
+
+    def test_malformed_saved_jobs_do_not_break_startup(self):
+        for value in (None, [], {'active':True}, {'id':'bad','active':True,'devices':[None]}):
+            self.up.history.write_text(json.dumps(value))
+            self.assertIsNone(FirmwareUpdates(self.manager).job)
+
+    def test_worker_start_failure_is_not_an_active_job(self):
+        with patch('firmware.threading.Thread.start',side_effect=RuntimeError('unavailable')):
+            with self.assertRaises(ValueError):
+                self.up.start({'image_id':self.up.image['id'],'devices':['one']})
+        self.assertFalse(self.up.busy)
+        self.manager.close()
+
+    def test_closed_manager_rejects_new_updates(self):
+        self.manager.close()
+        with self.assertRaises(ConflictError):self.up.stage(image())
+        with self.assertRaises(ConflictError):self.up.start({})
 
     def test_http_binary_auth_and_metadata(self):
         server=make_server(self.manager,0,management=self.manager)

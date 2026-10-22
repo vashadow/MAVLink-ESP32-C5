@@ -5,8 +5,34 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import secrets
+import threading
 from fleet import Fleet, load_devices
 from inventory import InventoryManager, InventoryError, ConflictError
+
+
+class GatewayHTTPServer(ThreadingHTTPServer):
+    """Bound local HTTP work so stalled clients cannot create unlimited threads."""
+    daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        self.request_slots = threading.BoundedSemaphore(16)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self.request_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.request_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.request_slots.release()
 
 
 def make_server(fleet, port=8090, management=None, read_only=False, simulation=False):
@@ -16,6 +42,10 @@ def make_server(fleet, port=8090, management=None, read_only=False, simulation=F
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            self.request.settimeout(5)
+            super().setup()
+
         def allowed_host(self):
             return self.headers.get('Host', '') in (
                 f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}')
@@ -125,7 +155,7 @@ def make_server(fleet, port=8090, management=None, read_only=False, simulation=F
                 self.json_reply(409, {'error':str(error)})
             except InventoryError as error:
                 self.json_reply(400, {'error':str(error)})
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, RecursionError):
                 self.json_reply(400, {'error':'Invalid JSON or inventory request.'})
             except OSError:
                 self.json_reply(500, {'error':'Local inventory operation failed. Check file and network availability.'})
@@ -133,7 +163,7 @@ def make_server(fleet, port=8090, management=None, read_only=False, simulation=F
         def log_message(self, *_args):
             pass
 
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    return GatewayHTTPServer(('127.0.0.1', port), Handler)
 
 
 def main():

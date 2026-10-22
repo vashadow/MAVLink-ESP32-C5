@@ -73,28 +73,29 @@ class InventoryManager:
         self.active = read_json(self.path)
         devices = load_devices(self.path)
         self.routing_config = parse_routing(self.active.get('routing'), devices)
-        self.router = UdpRouter(**self.routing_config) if self.routing_config else None
+        self.router = self.fleet = self.worker = None
+        self.updates = self.health = self.health_worker = self.discovery = None
         self.last_apply_error = None
+        self.closed = False
         try:
+            self.router = UdpRouter(**self.routing_config) if self.routing_config else None
             if not self.draft_path.exists():
                 atomic_json(self.draft_path, self.active)
             self.fleet, self.worker = self._start_fleet(devices, self.router)
             if self.router:
                 self.router.start()
+            from firmware import FirmwareUpdates
+            from health import HealthMonitor
+            from discovery import GatewayDiscovery
+            self.updates = FirmwareUpdates(self)
+            self.health = HealthMonitor(self.private)
+            self.health.seed_job(self.updates.snapshot()['job'])
+            self.health_worker = threading.Thread(target=self.health.run, args=(self,), daemon=True)
+            self.health_worker.start()
+            self.discovery = GatewayDiscovery(self)
         except BaseException:
-            if self.router:
-                self.router.close()
+            self.close()
             raise
-
-        from firmware import FirmwareUpdates
-        self.updates = FirmwareUpdates(self)
-        from health import HealthMonitor
-        self.health = HealthMonitor(self.private)
-        self.health.seed_job(self.updates.snapshot()["job"])
-        self.health_worker = threading.Thread(target=self.health.run, args=(self,), daemon=True)
-        self.health_worker.start()
-        from discovery import GatewayDiscovery
-        self.discovery = GatewayDiscovery(self)
 
     @staticmethod
     def _start_fleet(devices, router):
@@ -104,15 +105,33 @@ class InventoryManager:
         return fleet, worker
 
     def close(self):
-        self.discovery.close()
-        self.health.stop.set()
-        self.health_worker.join(timeout=5)
-        self.updates.close()
+        # Signal first and never join a worker while holding the lock it needs.
         with self.lock:
-            self.fleet.stop.set()
+            if self.closed:
+                return
+            self.closed = True
+            if self.health:
+                self.health.stop.set()
+            if self.fleet:
+                self.fleet.stop.set()
+            if self.updates:
+                self.updates.stop.set()
+            if self.discovery:
+                self.discovery.stop.set()
+        if self.discovery:
+            self.discovery.close()
+        if self.health_worker and self.health_worker.ident is not None:
+            self.health_worker.join(timeout=5)
+        if self.updates:
+            self.updates.close()
+        if self.worker and self.worker.ident is not None:
             self.worker.join(timeout=5)
-            if self.router:
-                self.router.close()
+        if self.router:
+            self.router.close()
+
+    def _require_open(self):
+        if self.closed:
+            raise ConflictError('Gateway is shutting down; no new changes are accepted.')
 
     def snapshot(self):
         with self.lock:
@@ -133,6 +152,7 @@ class InventoryManager:
 
     def save(self, body):
         with self.lock:
+            self._require_open()
             old = self._check_revision(body.get('revision'))
             known = {d['id']:d for d in old['devices']}
             devices, files, seen = [], [], set()
@@ -185,12 +205,14 @@ class InventoryManager:
 
     def discard(self, expected):
         with self.lock:
+            self._require_open()
             self._check_revision(expected)
             atomic_json(self.draft_path, self.active)
             return self.inventory()
 
     def test(self, identity):
         with self.lock:
+            self._require_open()
             devices = load_devices(self.draft_path)
             device = next((d for d in devices if d['id'] == identity), None)
             if device is None:
@@ -222,6 +244,7 @@ class InventoryManager:
 
     def apply(self, expected):
         with self.lock:
+            self._require_open()
             if self.updates.busy:
                 raise ConflictError("Wait for the firmware job before applying inventory changes.")
             draft = self._check_revision(expected)
