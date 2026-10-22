@@ -90,7 +90,7 @@ class FirmwareUpdates:
             selected = body.get('devices')
             available = {d['id']:d for d in load_devices(self.manager.path)}
             if not isinstance(selected, list) or not selected or any(not isinstance(x,str) for x in selected) or len(set(selected)) != len(selected) or any(x not in available for x in selected):
-                raise InventoryError('Select distinct devices from the active inventory.')
+                raise InventoryError('Select distinct telemetry devices from the active inventory.')
             devices = [available[x] for x in selected]
             image = copy.deepcopy(self.image)
             data = (self.folder / (image['id'] + '.bin')).read_bytes()
@@ -102,14 +102,14 @@ class FirmwareUpdates:
             try:
                 atomic_json(self.history, self.job)
             except OSError:
-                self.job.update(active=False, state='stopped', message='Could not persist the job; no devices were updated.')
+                self.job.update(active=False, state='stopped', message='Could not persist the job; no telemetry devices were updated.')
                 raise
             self.stop.clear()
             self.thread = threading.Thread(target=self._run, args=(devices,data,image), daemon=True)
             try:
                 self.thread.start()
             except RuntimeError:
-                self.job.update(active=False, state='stopped', message='Update worker could not start; no devices were updated.')
+                self.job.update(active=False, state='stopped', message='Update worker could not start; no telemetry devices were updated.')
                 for row in self.job['devices']:
                     row.update(state='skipped', message='Update worker could not start.')
                 atomic_json(self.history, self.job)
@@ -136,7 +136,7 @@ class FirmwareUpdates:
         before = self._status(device)
         slots = {'factory':'ota_0', 'ota_0':'ota_1', 'ota_1':'ota_0'}
         if not before or before.get('connected') is not True or before.get('firmware_slot') not in slots or before.get('firmware_pending_verify') is not False or before.get('reboot_pending') is not False:
-            raise ValueError('Device must be reachable, router-connected and running confirmed firmware before updating.')
+            raise ValueError('Telemetry device must be reachable, router-connected and running confirmed firmware before updating.')
         expected = slots[before['firmware_slot']]
         if self.stop.is_set():
             raise ValueError('Gateway stopped. No further uploads will start.')
@@ -147,7 +147,7 @@ class FirmwareUpdates:
             response = conn.getresponse()
             response.read(4096)
             if response.status != 200:
-                raise ValueError('Device rejected the firmware upload. Queue stopped.')
+                raise ValueError('Telemetry device rejected the firmware upload. Queue stopped.')
         finally:
             conn.close()
         self._change(index, state='verifying', message='Waiting for new slot, matching version and firmware confirmation after reboot.')
@@ -170,7 +170,7 @@ class FirmwareUpdates:
             for index, device in enumerate(devices):
                 failed = index
                 self._update(index, device, data, image)
-            self._change(state='completed', message='All selected devices returned online with confirmed firmware.')
+            self._change(state='completed', message='All selected telemetry devices returned online with confirmed firmware.')
         except Exception as error:
             message = str(error) if isinstance(error, ValueError) else 'Update could not be verified. Check device connectivity and gateway storage.'
             # Never expose HTTP response bodies, credentials or file-system errors.

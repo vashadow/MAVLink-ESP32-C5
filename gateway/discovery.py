@@ -99,19 +99,19 @@ class GatewayDiscovery:
             try:
                 conn.request('GET','/api/status',headers={'X-Bridge-Key':device['_key']})
                 response=conn.getresponse();raw=response.read(16385)
-                if response.status!=200 or len(raw)>16384:raise InventoryError('Module status unavailable or credentials rejected.')
+                if response.status!=200 or len(raw)>16384:raise InventoryError('Telemetry device status unavailable or credentials rejected.')
                 status=json.loads(raw)
                 if not isinstance(status,dict):raise InventoryError('Invalid module status.')
                 mac=status.get('module_mac')
                 if status.get('reboot_pending') is True or status.get('firmware_pending_verify') is True:
-                    raise InventoryError('Wait for the module reboot and firmware confirmation before pairing.')
-                if not isinstance(mac,str) or not re.fullmatch('[0-9a-f]{12}',mac):raise InventoryError('Upgrade this module to discovery-capable firmware first.')
+                    raise InventoryError('Wait for the telemetry device reboot and firmware confirmation before pairing.')
+                if not isinstance(mac,str) or not re.fullmatch('[0-9a-f]{12}',mac):raise InventoryError('Upgrade this telemetry device to discovery-capable firmware first.')
                 if not unpair:
                     route=next(r for r in self.manager.routing_config['routes'] if r['device_id']==identity)
                     if route['peer'][1]!=status.get('local_port'):
-                        raise InventoryError('Set the Inventory module UDP port to the announced module receive port before pairing.')
+                        raise InventoryError('Set the Inventory telemetry device UDP port to the announced telemetry device receive port before pairing.')
                 with self.lock:
-                    if not unpair and any(value==mac and key!=identity for key,value in self.pairs.items()):raise InventoryError('Module is already assigned to another inventory entry.')
+                    if not unpair and any(value==mac and key!=identity for key,value in self.pairs.items()):raise InventoryError('Telemetry device is already assigned to another inventory entry.')
                     # Persist the approved mapping before the module restarts and queries us.
                     previous=dict(self.pairs)
                     if unpair:self.pairs.pop(identity,None)
@@ -122,13 +122,13 @@ class GatewayDiscovery:
                 response=conn.getresponse();response.read(1024)
                 if response.status!=200:
                     with self.lock:self.pairs=previous;atomic_json(self.pair_path,self.pairs)
-                    raise InventoryError('Module rejected pairing. Check its firmware and status.')
+                    raise InventoryError('Telemetry device rejected pairing. Check its firmware and status.')
             except (OSError,http.client.HTTPException,ValueError) as error:
                 if isinstance(error,InventoryError):raise
-                raise InventoryError('Pairing outcome is unconfirmed. Check module status before retrying.') from None
+                raise InventoryError('Pairing outcome is unconfirmed. Check telemetry device status before retrying.') from None
             finally:conn.close()
             with self.manager.health.lock:
-                self.manager.health._event(identity,'gateway_unpaired' if unpair else 'gateway_paired','info','Manual routing restored.' if unpair else 'Gateway pairing saved; module restarting.')
+                self.manager.health._event(identity,'gateway_unpaired' if unpair else 'gateway_paired','info','Manual routing restored.' if unpair else 'Gateway pairing saved; telemetry device restarting.')
             return {'reboot_requested':True,'gateway_id':self.gateway_id}
 
     def response(self,data,source):

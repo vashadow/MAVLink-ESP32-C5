@@ -86,24 +86,24 @@ class HealthMonitor:
                 fresh = online and age is not None and age <= 15
                 if attempted and online != rec['online']:
                     if online:
-                        self._event(identity, 'connected' if rec['online'] is None else 'recovered', 'info', 'Authenticated module status available.')
+                        self._event(identity, 'connected' if rec['online'] is None else 'recovered', 'info', 'Authenticated telemetry device status available.')
                     elif rec['online'] is True:
                         rec['drops'].append(now)
                     rec['online'] = online
                 rec['drops'] = [t for t in rec['drops'] if now-t <= 120]
                 if attempted and not online:
-                    alert(identity, 'offline', 'error', 'Module status unavailable; retained readings are stale. Check power, Wi-Fi and credentials.')
+                    alert(identity, 'offline', 'error', 'Telemetry device status unavailable; retained readings are stale. Check power, Wi-Fi and credentials.')
                 elif online and not fresh:
-                    alert(identity, 'status_stale', 'error', 'Last module status is older than 15 seconds.')
+                    alert(identity, 'status_stale', 'error', 'Last telemetry device status is older than 15 seconds.')
                 elif not attempted and now-rec['started'] >= 15:
-                    alert(identity, 'status_stale', 'warning', 'No module status sample received within 15 seconds.')
+                    alert(identity, 'status_stale', 'warning', 'No telemetry device status sample received within 15 seconds.')
                 if len(rec['drops']) >= 3:
                     alert(identity, 'repeated_disconnects', 'warning', 'At least 3 status disconnects in 2 minutes.')
                 status = device.get('status') or {}
                 telemetry = 'unknown'
                 if fresh:
                     if status.get('connected') is not True:
-                        alert(identity, 'wifi_disconnected', 'warning', 'Module is reachable but is not connected to its configured router.')
+                        alert(identity, 'wifi_disconnected', 'warning', 'Telemetry device is reachable but is not connected to its configured router.')
                     rssi = status.get('rssi')
                     if type(rssi) in (int, float) and status.get('connected') is True:
                         rec['weak'] = rssi < -70 if rec['weak'] else rssi <= -75
@@ -131,9 +131,9 @@ class HealthMonitor:
                 responding = [a for a in aircraft if a['responding']]
                 if route and 'mavlink' in route:
                     if not responding and now-rec['started'] >= 5:
-                        alert(identity, 'heartbeat_missing', 'warning', 'No fresh flight-controller heartbeat (5 second timeout). Module connectivity is separate.')
+                        alert(identity, 'heartbeat_missing', 'warning', 'No fresh flight-controller heartbeat (5 second timeout). Telemetry device connectivity is separate.')
                     if len(responding) > 1:
-                        alert(identity, 'multiple_aircraft', 'error', 'Multiple flight-controller system IDs are active on this module route.')
+                        alert(identity, 'multiple_aircraft', 'error', 'Multiple flight-controller system IDs are active on this telemetry device route.')
                     if len(responding) == 1:
                         observed = responding[0]['system_id']
                         if identity not in self.baselines:
@@ -147,7 +147,7 @@ class HealthMonitor:
                 if route:
                     down_age = self.age(route.get('last_downlink'))
                     if routing.get('running') and now-rec['started'] >= 15 and (down_age is None or down_age > 15):
-                        alert(identity, 'route_stale', 'warning', 'Gateway has not received module UDP traffic for 15 seconds.')
+                        alert(identity, 'route_stale', 'warning', 'Gateway has not received telemetry device UDP traffic for 15 seconds.')
                     for client in route.get('clients', []):
                         da, ua = self.age(client.get('last_downlink')), self.age(client.get('last_uplink'))
                         clients.append({'id':client['id'], 'downlink':'recent' if da is not None and da <= 15 else 'idle',
@@ -159,11 +159,11 @@ class HealthMonitor:
             for system_id, owners in systems.items():
                 if len(owners) > 1:
                     for identity in sorted(owners):
-                        alert(identity, 'duplicate_system_id', 'error', 'System ID ' + str(system_id) + ' is active on multiple module routes: ' + ', '.join(sorted(owners)) + '. Targeted commands may be ambiguous.')
+                        alert(identity, 'duplicate_system_id', 'error', 'System ID ' + str(system_id) + ' is active on multiple telemetry device routes: ' + ', '.join(sorted(owners)) + '. Targeted commands may be ambiguous.')
             if routing.get('enabled') and not routing.get('running'):
                 alert(None, 'routing_stopped', 'error', 'Configured UDP routing is stopped.')
             if len(versions) > 1:
-                alert(None, 'firmware_mixed', 'warning', 'Online modules report different firmware versions. Review before a fleet update.')
+                alert(None, 'firmware_mixed', 'warning', 'Online telemetry devices report different firmware versions. Review before a fleet update.')
             for key, value in alerts.items():
                 if key not in self.active:
                     self._event(value['device_id'], value['kind'], value['severity'], value['message'])

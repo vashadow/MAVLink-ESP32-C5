@@ -5,6 +5,13 @@ It polls the existing ESP32 HTTP status API. Without a `routing` configuration, 
 does not relay UDP and direct ground-station connections continue unchanged. The
 Inventory editor can manage gateway configuration independently.
 
+Dashboard terminology: a **telemetry device** is the ESP32 board and its Wi-Fi,
+access key, firmware and gateway inventory ID. A **drone** is the aircraft and its
+flight controller, identified from MAVLink heartbeats. Device online status does
+not establish drone readiness. Firmware updates and gateway pairing reboot the
+telemetry device only; they do not reboot the flight controller. API field names
+and saved inventory IDs retain their existing format.
+
 Requires Python 3.10+; only the standard library is used.
 
 1. Copy `inventory.example.json` to `local.inventory.json`.
