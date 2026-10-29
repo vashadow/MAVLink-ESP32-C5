@@ -14,6 +14,12 @@ and saved inventory IDs retain their existing format.
 
 Requires Python 3.10+; only the standard library is used.
 
+On Windows, a desktop shortcut can target `pythonw.exe` with the absolute path to
+`gateway/launch.pyw` as its quoted argument. It starts the configured gateway in the
+background and opens `http://127.0.0.1:8090/`, or opens the existing gateway if it is
+already running. Startup failures display a message; diagnostics are saved privately
+in `gateway/private/launcher.log`. Closing the browser leaves the gateway running.
+
 1. Copy `inventory.example.json` to `local.inventory.json`.
 2. Assign each module a unique inventory ID and its IPv4 address.
 3. Put its device password in a private text file and set `key_file` relative to the
