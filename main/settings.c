@@ -25,20 +25,16 @@ bool settings_valid_access_key(const char *key)
 }
 
 
-static bool valid_ip(const char *text, bool optional)
-{
-    if (!text[0]) return optional;
-    struct in_addr address;
-    if (inet_pton(AF_INET, text, &address) != 1) return false;
-    uint32_t value = ntohl(address.s_addr);
-    // This prototype uses explicit unicast destinations, not multicast/broadcast.
-    return value != 0 && value != UINT32_MAX && (value >> 24) < 224 &&
-           (value >> 24) != 127 && (value >> 24) != 0;
-}
+// Keep the original layout readable, without overwriting it during migration.
+typedef struct {
+    uint32_t version;
+    char ssid[33], password[64], primary_ip[16], secondary_ip[16];
+    int band, baud, local_port, primary_port, secondary_port;
+} legacy_settings_t;
 
 const char *settings_validate(const bridge_settings_t *s)
 {
-    if (s->version != 1 || !memchr(s->ssid, 0, sizeof(s->ssid)) ||
+    if (s->version != 2 || !memchr(s->ssid, 0, sizeof(s->ssid)) ||
         !memchr(s->password, 0, sizeof(s->password)) ||
         !memchr(s->primary_ip, 0, sizeof(s->primary_ip)) ||
         !memchr(s->secondary_ip, 0, sizeof(s->secondary_ip))) return "Invalid settings format";
@@ -52,8 +48,8 @@ const char *settings_validate(const bridge_settings_t *s)
     if (s->local_port < 1024 || s->local_port > 65535 ||
         s->primary_port < 1024 || s->primary_port > 65535 ||
         s->secondary_port < 1024 || s->secondary_port > 65535) return "Ports must be 1024-65535";
-    if (!valid_ip(s->primary_ip, false) || !valid_ip(s->secondary_ip, true))
-        return "Enter valid unicast IPv4 destinations";
+    if (!destination_host_valid(s->primary_ip, false) || !destination_host_valid(s->secondary_ip, true))
+        return "Enter unicast IPv4 addresses or DNS hostnames (up to 253 characters, no URL or port)";
     if (s->secondary_ip[0] && !strcmp(s->primary_ip, s->secondary_ip) &&
         s->primary_port == s->secondary_port) return "Destinations must differ";
     return NULL;
@@ -65,7 +61,7 @@ esp_err_t settings_save(const bridge_settings_t *s, bool enable_auto_recovery)
     nvs_handle_t handle;
     esp_err_t result = nvs_open("bridge", NVS_READWRITE, &handle);
     if (result != ESP_OK) return result;
-    result = nvs_set_blob(handle, "settings", s, sizeof(*s));
+    result = nvs_set_blob(handle, "settings_v2", s, sizeof(*s));
     if (result == ESP_OK) result = nvs_set_u8(handle, "auto_recovery", enable_auto_recovery ? 1 : 0);
     if (result == ESP_OK) result = nvs_commit(handle);
     nvs_close(handle);
@@ -75,7 +71,7 @@ esp_err_t settings_save(const bridge_settings_t *s, bool enable_auto_recovery)
 void settings_init(void)
 {
     bridge_settings_t defaults = {
-        .version = 1, .band = CONFIG_BRIDGE_BAND, .baud = CONFIG_BRIDGE_BAUD,
+        .version = 2, .band = CONFIG_BRIDGE_BAND, .baud = CONFIG_BRIDGE_BAUD,
         .local_port = CONFIG_BRIDGE_LOCAL_PORT, .primary_port = CONFIG_BRIDGE_GCS_PORT,
         .secondary_port = CONFIG_BRIDGE_SECONDARY_PORT,
     };
@@ -88,10 +84,25 @@ void settings_init(void)
     ESP_ERROR_CHECK(nvs_open("bridge", NVS_READWRITE, &handle));
     bridge_settings = defaults;
     size_t size = sizeof(bridge_settings);
-    esp_err_t result = nvs_get_blob(handle, "settings", &bridge_settings, &size);
+    esp_err_t result = nvs_get_blob(handle, "settings_v2", &bridge_settings, &size);
     if (result != ESP_OK || size != sizeof(bridge_settings) || settings_validate(&bridge_settings)) {
         bridge_settings = defaults;
-        ESP_ERROR_CHECK(nvs_set_blob(handle, "settings", &bridge_settings, sizeof(bridge_settings)));
+        legacy_settings_t old = {0};
+        size = sizeof(old);
+        result = nvs_get_blob(handle, "settings", &old, &size);
+        if (result == ESP_OK && size == sizeof(old) && old.version == 1 &&
+            memchr(old.ssid, 0, sizeof(old.ssid)) && memchr(old.password, 0, sizeof(old.password)) &&
+            memchr(old.primary_ip, 0, sizeof(old.primary_ip)) && memchr(old.secondary_ip, 0, sizeof(old.secondary_ip))) {
+            bridge_settings_t migrated = defaults;
+            strlcpy(migrated.ssid, old.ssid, sizeof(migrated.ssid));
+            strlcpy(migrated.password, old.password, sizeof(migrated.password));
+            strlcpy(migrated.primary_ip, old.primary_ip, sizeof(migrated.primary_ip));
+            strlcpy(migrated.secondary_ip, old.secondary_ip, sizeof(migrated.secondary_ip));
+            migrated.band = old.band; migrated.baud = old.baud; migrated.local_port = old.local_port;
+            migrated.primary_port = old.primary_port; migrated.secondary_port = old.secondary_port;
+            if (!settings_validate(&migrated)) bridge_settings = migrated;
+        }
+        ESP_ERROR_CHECK(nvs_set_blob(handle, "settings_v2", &bridge_settings, sizeof(bridge_settings)));
     }
     // Separate key preserves the original settings blob and OTA rollback compatibility.
     uint8_t saved_auto_recovery = 0;

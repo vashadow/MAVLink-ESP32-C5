@@ -1,5 +1,6 @@
 #include "ota.h"
 #include "discovery.h"
+#include "destinations.h"
 #include "esp_ota_ops.h"
 #include "settings.h"
 #include <math.h>
@@ -115,6 +116,7 @@ static esp_err_t get_status(httpd_req_t *req)
     bridge_ota_status(j);
     cJSON_AddNumberToObject(j,"local_port",bridge_settings.local_port);
     discovery_status(j);
+    destinations_status(j);
     cJSON_AddBoolToObject(j, "reboot_pending", reboot_pending);
     return send_json(req, j);
 }
@@ -212,7 +214,7 @@ static esp_err_t save_settings(httpd_req_t *req)
     char type[48];
     if (httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type)) != ESP_OK ||
         strcmp(type, "application/json")) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "JSON required");
-    if (req->content_len <= 0 || req->content_len > 1536)
+    if (req->content_len <= 0 || req->content_len > 2048)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid request size");
     char *body = calloc(1, req->content_len + 1);
     if (!body) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");

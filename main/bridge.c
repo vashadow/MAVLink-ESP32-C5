@@ -1,5 +1,6 @@
 #include "ota.h"
 #include "discovery.h"
+#include "destinations.h"
 #include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -30,8 +31,6 @@
 static EventGroupHandle_t bridge_events;
 static const char *TAG = "bridge";
 static int udp_socket;
-static struct sockaddr_in destinations[2];
-static int destination_count;
 static atomic_bool recovery;
 static atomic_uint uart_rx_bytes, uart_tx_bytes, udp_rx_packets, udp_tx_packets, udp_tx_errors;
 
@@ -49,10 +48,12 @@ void bridge_get_stats(bridge_stats_t *s)
 static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        destinations_connection(false);
         discovery_reset();
         xEventGroupClearBits(bridge_events, WIFI_READY | UART_ACTIVITY);
     }
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        destinations_connection(true);
         xEventGroupSetBits(bridge_events, WIFI_READY);
         const ip_event_got_ip_t *event = data;
         ESP_LOGI(TAG, "Address: " IPSTR, IP2STR(&event->ip_info.ip));
@@ -62,6 +63,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 static void start_recovery(void)
 {
     atomic_store(&recovery, true);
+    destinations_connection(false);
     xEventGroupClearBits(bridge_events, WIFI_READY | UART_ACTIVITY);
     esp_wifi_disconnect();
     ESP_ERROR_CHECK(esp_wifi_set_band_mode(WIFI_BAND_MODE_2G_ONLY));
@@ -142,19 +144,6 @@ static void status_led(void *arg)
     }
 }
 
-static void add_destination(const char *ip, int port)
-{
-    if (!ip[0]) return;
-    struct sockaddr_in *address = &destinations[destination_count];
-    address->sin_family = AF_INET;
-    address->sin_port = htons(port);
-    if (inet_pton(AF_INET, ip, &address->sin_addr) != 1) {
-        ESP_LOGE(TAG, "Invalid destination IPv4 address");
-        abort();
-    }
-    destination_count++;
-}
-
 static void report_status(void *arg)
 {
     for (;;) {
@@ -201,6 +190,8 @@ static void uart_to_udp(void *arg)
         xEventGroupSetBits(bridge_events, UART_ACTIVITY);
         struct sockaddr_in discovered;
         bool paired = discovery_destination(&discovered);
+        struct sockaddr_in destinations[2];
+        int destination_count = destinations_snapshot(destinations);
         int targets = paired ? 1 : destination_count;
         for (int i = 0; i < targets; i++) {
             const struct sockaddr_in *target = paired ? &discovered : &destinations[i];
@@ -236,6 +227,8 @@ static void udp_to_uart(void *arg)
         // their listening ports. This is an allowlist, not authentication.
         bool allowed = false;
         struct sockaddr_in discovered;
+        struct sockaddr_in destinations[2];
+        int destination_count = destinations_snapshot(destinations);
         if(discovery_destination(&discovered)) allowed=source.sin_addr.s_addr==discovered.sin_addr.s_addr;
         else for (int i = 0; i < destination_count; i++) {
             if (source.sin_addr.s_addr == destinations[i].sin_addr.s_addr) allowed = true;
@@ -302,8 +295,7 @@ void app_main(void)
     ESP_ERROR_CHECK(uart_param_config(FC_UART, &uart));
     ESP_ERROR_CHECK(uart_set_pin(FC_UART, FC_TX, FC_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     ESP_ERROR_CHECK(uart_driver_install(FC_UART, 8192, 8192, 0, NULL, 0));
-    add_destination(bridge_settings.primary_ip, bridge_settings.primary_port);
-    add_destination(bridge_settings.secondary_ip, bridge_settings.secondary_port);
+    destinations_start();
     udp_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     struct sockaddr_in local = {.sin_family = AF_INET,
         .sin_port = htons(bridge_settings.local_port), .sin_addr.s_addr = htonl(INADDR_ANY)};

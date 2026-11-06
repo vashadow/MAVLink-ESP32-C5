@@ -19,3 +19,9 @@ jobs:
           python-version: '3.11'
       - name: Run isolated gateway and simulator tests
         run: python -m unittest discover -s gateway -p "test_*.py" -v
+      - name: Test firmware destination validation
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p build
+          cc -std=c11 -Wall -Wextra -Werror -I main tests/test_destination_host.c main/destination_host.c -o build/test-destination-host
+          build/test-destination-host

@@ -2,13 +2,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "destination_host.h"
 
 typedef struct {
     uint32_t version;
     char ssid[33];
     char password[64];
-    char primary_ip[16];
-    char secondary_ip[16];
+    char primary_ip[DESTINATION_HOST_SIZE];
+    char secondary_ip[DESTINATION_HOST_SIZE];
     int band;
     int baud;
     int local_port;

@@ -91,11 +91,47 @@ idf.py -p COM_PORT flash monitor
 ```
 
 In **MAVLink bridge**, set the router credentials, band, UART baud, and actual GCS
-IPv4 addresses. Use a DHCP reservation for the GCS. Defaults: bridge receives UDP
+IPv4 addresses or DNS hostnames (firmware 0.4.2+). For numeric destinations, use a DHCP reservation for the GCS. Defaults: bridge receives UDP
 14555; primary GCS listens on 14550. Optional secondary receives on 14551, useful
 for Mission Planner alongside Skybrush on one computer. Configure each application
 accordingly. Incoming traffic is accepted only from configured GCS IPs; this is
 not cryptographic authentication. Use a trusted WPA2/WPA3 network.
+
+### DNS destinations (0.4.2)
+
+Both manual destinations accept unicast IPv4 or an ASCII DNS hostname such as
+`dragon.dm` (up to 253 characters; labels up to 63). Enter no URL prefix, path or
+port in the address field. The JSON API retains the names `primary_ip` and
+`secondary_ip` for compatibility, but their values may now be hostnames. Blank
+secondary still disables it. DNS requires a valid IPv4/A record reachable through
+the DNS server supplied by the router's DHCP; IPv6 and automatic `.local` mDNS
+discovery are not part of this change.
+
+Lookups run outside the UART forwarding tasks. Successful lookups refresh roughly
+every 60–63 seconds, subject to lwIP's DNS cache TTL; failures retry every 10–13
+seconds and pause only that destination. Numeric destinations become available
+immediately on Wi-Fi connection. Wi-Fi disconnect clears resolved endpoints and
+receive allowlisting; replies from an old connection cannot restore stale endpoints.
+After reconnection, names resolve again. The receive allowlist follows the currently
+resolved IPv4 addresses. Two destinations resolving to the same IP/port send only
+one copy. An authenticated paired gateway still takes priority over manual routing.
+
+Status adds `manual_destinations`, listing each configured host, port, state and
+resolved IP. The module webpage displays these independently of gateway discovery.
+Hostnames use the same trusted-LAN assumptions as numeric telemetry destinations;
+DNS resolution is not authentication.
+
+Saved v1 settings migrate to a separate `settings_v2` NVS key while preserving Wi-Fi,
+UART, ports, access key and gateway pairing. The original v1 blob is retained for
+rollback. Downgrading to 0.4.1 or earlier uses the last pre-migration settings;
+hostname settings and edits saved in 0.4.2 are not understood by old firmware.
+
+Validation on the new C5 covered OTA confirmation, unchanged v1 migration, invalid
+host/address rejection, router DNS resolution of `dragon.dm`, a functioning numeric
+secondary during primary DNS failure, and receive allowlisting against the resolved
+address. Portable C validation tests cover label/name boundaries and malformed IPv4;
+the existing 61 gateway tests also passed. This does not establish DNS reliability
+under fleet load or a real router record change during flight.
 
 ## Browser configuration (0.2)
 

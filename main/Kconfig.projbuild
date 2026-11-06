@@ -17,14 +17,14 @@ config BRIDGE_LOCAL_PORT
     range 1024 65535
     default 14555
 config BRIDGE_GCS_IP
-    string "Primary ground station IPv4 address"
+    string "Primary ground station IPv4 address or DNS hostname"
     default "192.168.1.100"
 config BRIDGE_GCS_PORT
     int "Primary ground station UDP port"
     range 1024 65535
     default 14550
 config BRIDGE_SECONDARY_IP
-    string "Secondary ground station IPv4 address (empty disables)"
+    string "Secondary ground station IPv4 address or DNS hostname (empty disables)"
     default ""
 config BRIDGE_SECONDARY_PORT
     int "Secondary UDP port (use a distinct port for apps on one PC)"
