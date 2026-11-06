@@ -10,7 +10,7 @@ from pathlib import Path
 import threading
 import time
 
-FIELDS = {'connected', 'recovery', 'auto_recovery', 'ip', 'channel', 'rssi', 'bssid',
+FIELDS = {'device_name', 'hostname', 'mdns_hostname', 'connected', 'recovery', 'auto_recovery', 'ip', 'channel', 'rssi', 'bssid',
           'uart_rx_bytes', 'uart_tx_bytes', 'udp_rx_packets', 'udp_tx_packets',
           'udp_tx_errors', 'firmware_version', 'firmware_slot',
           'firmware_pending_verify', 'uptime_seconds', 'reboot_pending','local_port','module_mac','discovery_enabled','paired_gateway','destination_source','discovered_gateway_ip','discovered_gateway_port'}

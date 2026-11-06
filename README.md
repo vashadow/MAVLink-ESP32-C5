@@ -5,6 +5,51 @@ Pixhawk running Skybrush ArduCopter, and a router-connected ground station.
 
 ## Status
 
+### Device names — 0.4.3
+
+Settings now includes a persistent device name, such as `ShowDrone1`. It is shown
+in the page heading, browser title, action confirmations and gateway status. The
+default uses the complete Wi-Fi MAC (`MAVBridge-<12 hex digits>`). Choose a unique
+name of 1–32 ASCII letters, numbers or hyphens, starting with a letter and ending
+with a letter or number. The display preserves case; the DHCP/mDNS hostname is
+lowercase. This does not change the flight controller's MAVLink system ID.
+
+`http://showdrone1.local/` uses Espressif's mDNS responder and HTTP service
+advertisement. It requires multicast reachability; VLANs may need an mDNS
+reflector. Duplicate names can be renamed by the responder: the API reports the
+active mDNS hostname. DHCP also supplies the requested hostname; home-domain
+addresses such as `showdrone1.dm` depend on the router's DNS/DHCP configuration
+and are not created by the ESP. The IP address remains a fallback.
+
+API additions:
+
+- `GET /api/identity` is public and returns only `device_name`, `hostname` and
+  `mdns_hostname`, allowing the login page to identify its device. It returns no
+  credentials or network configuration.
+- Authenticated status/settings GETs include those fields too.
+- Authenticated `POST /api/name` accepts `{"device_name":"ShowDrone1"}`, saves it
+  and reboots only the ESP. Existing `/api/settings` requests remain compatible;
+  rename through `/api/name`, not the general settings endpoint.
+
+The name is stored separately in NVS so the existing settings blobs, access key,
+pairing and telemetry endpoints are untouched. Older firmware ignores the name;
+installing 0.4.3 again restores it. Gateway inventory IDs/labels remain independent;
+the dashboard also shows the reported device name and `.local` address. Firmware
+updates, naming and network reachability do not establish flight readiness.
+
+Bench validation (2026-11-06): both C5s upgraded sequentially to 0.4.3 and were
+named ShowDrone1/ShowDrone2. Authenticated rename, rejection of invalid/unauthorized
+names, preservation of all previous settings, OTA confirmation and persistence
+after extra software restarts passed. Both `.local` and the test router's `.dm`
+names resolved to the expected devices and served the correct public identity.
+The gateway's live poll retained both names. UART/UDP forwarding resumed without
+reported send errors; two-way traffic was observed on the active second link.
+The named heading before login and the Settings name field were checked in the
+browser. All 61 gateway tests passed on Windows and Linux; portable name tests
+passed with ASan/UBSan, and both web scripts and the browser name pattern passed
+syntax/validation checks. A new full power-cycle test after naming has not yet
+been performed; the extra restarts above were software restarts.
+
 **Experimental bench firmware; not flight-qualified.** Built with ESP-IDF 6.1.
 Pixhawk communication has been verified with Mission Planner and Skybrush.
 Version 0.3 adds authenticated Wi-Fi firmware updates and rollback. The partition

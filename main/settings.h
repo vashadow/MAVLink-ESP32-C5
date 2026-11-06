@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "destination_host.h"
+#include "device_name.h"
 
 typedef struct {
     uint32_t version;
@@ -33,6 +34,9 @@ bool settings_auto_recovery(void);
 const char *settings_access_key(void);
 bool settings_valid_access_key(const char *key);
 esp_err_t settings_save_access_key(const char *key);
+const char *settings_device_name(void);
+const char *settings_hostname(void);
+esp_err_t settings_save_device_name(const char *name);
 void bridge_get_stats(bridge_stats_t *stats);
 bool bridge_in_recovery(void);
 void settings_web_start(void);

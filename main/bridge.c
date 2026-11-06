@@ -20,6 +20,7 @@
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 #include "nvs_flash.h"
+#include "mdns.h"
 
 // Transparent transport: never decode, rewrite, or originate MAVLink frames.
 #define FC_UART UART_NUM_1
@@ -264,8 +265,10 @@ void app_main(void)
     ESP_ERROR_CHECK(gpio_config(&button));
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_sta();
-    esp_netif_create_default_wifi_ap();
+    esp_netif_t *sta_netif = esp_netif_create_default_wifi_sta();
+    esp_netif_t *ap_netif = esp_netif_create_default_wifi_ap();
+    ESP_ERROR_CHECK(esp_netif_set_hostname(sta_netif, settings_hostname()));
+    ESP_ERROR_CHECK(esp_netif_set_hostname(ap_netif, settings_hostname()));
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL));
@@ -307,6 +310,12 @@ void app_main(void)
     configASSERT(xTaskCreate(udp_to_uart, "udp_uart", 4096, NULL, 5, NULL) == pdPASS);
     configASSERT(xTaskCreate(report_status, "status", 3072, NULL, 2, NULL) == pdPASS);
     settings_web_start();
+    // Discovery is optional: an mDNS failure must not take telemetry offline.
+    esp_err_t mdns_result = mdns_init();
+    if (mdns_result == ESP_OK) mdns_result = mdns_hostname_set(settings_hostname());
+    if (mdns_result == ESP_OK) mdns_result = mdns_instance_name_set(settings_device_name());
+    if (mdns_result == ESP_OK) mdns_result = mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
+    if (mdns_result != ESP_OK) ESP_LOGW(TAG, "mDNS unavailable: %s", esp_err_to_name(mdns_result));
     discovery_start();
     configASSERT(xTaskCreate(network_manager, "network", 4096, NULL, 3, NULL) == pdPASS);
     configASSERT(xTaskCreate(usb_console, "usb_console", 3072, NULL, 1, NULL) == pdPASS);

@@ -154,7 +154,7 @@ class HealthMonitor:
                                         'uplink':'recent' if ua is not None and ua <= 15 else 'idle',
                                         'access':client.get('access','control'), 'blocked_packets':client.get('blocked_packets',0),
                                         'last_attempt':client.get('last_attempt')})
-                devices.append({'id':identity, 'name':device['name'], 'status':'online' if fresh else 'offline' if attempted and not online else 'stale' if attempted else 'waiting',
+                devices.append({'id':identity, 'name':status.get('device_name') or device['name'], 'status':'online' if fresh else 'offline' if attempted and not online else 'stale' if attempted else 'waiting',
                                 'sample_age_seconds':round(age,1) if age is not None else None, 'telemetry':telemetry, 'disconnects_2min':len(rec['drops']), 'clients':clients, 'aircraft':aircraft, 'expected_system_id':self.baselines.get(identity)})
             for system_id, owners in systems.items():
                 if len(owners) > 1:

@@ -4,6 +4,7 @@
 #include <string.h>
 #include "sdkconfig.h"
 #include "esp_random.h"
+#include "esp_mac.h"
 #include "bootloader_random.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
@@ -12,6 +13,9 @@
 bridge_settings_t bridge_settings;
 static char access_key[64];
 static bool auto_recovery;
+static char device_name[DEVICE_NAME_SIZE], hostname[DEVICE_NAME_SIZE];
+const char *settings_device_name(void) { return device_name; }
+const char *settings_hostname(void) { return hostname; }
 bool settings_auto_recovery(void) { return auto_recovery; }
 
 bool settings_valid_access_key(const char *key)
@@ -82,6 +86,15 @@ void settings_init(void)
     ESP_ERROR_CHECK(settings_validate(&defaults) ? ESP_ERR_INVALID_ARG : ESP_OK);
     nvs_handle_t handle;
     ESP_ERROR_CHECK(nvs_open("bridge", NVS_READWRITE, &handle));
+    size_t name_size = sizeof(device_name);
+    if (nvs_get_str(handle, "device_name", device_name, &name_size) != ESP_OK || !device_name_valid(device_name)) {
+        uint8_t mac[6];
+        ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_STA));
+        snprintf(device_name, sizeof(device_name), "MAVBridge-%02x%02x%02x%02x%02x%02x",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        ESP_ERROR_CHECK(nvs_set_str(handle, "device_name", device_name));
+    }
+    device_name_hostname(device_name, hostname);
     bridge_settings = defaults;
     size_t size = sizeof(bridge_settings);
     esp_err_t result = nvs_get_blob(handle, "settings_v2", &bridge_settings, &size);
@@ -127,6 +140,20 @@ void settings_init(void)
 }
 
 const char *settings_access_key(void) { return access_key; }
+
+// A separate NVS key keeps all previous configuration blobs rollback-compatible.
+// Active identity stays immutable until reboot, like the transport settings.
+esp_err_t settings_save_device_name(const char *name)
+{
+    if (!device_name_valid(name)) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t handle;
+    esp_err_t result = nvs_open("bridge", NVS_READWRITE, &handle);
+    if (result != ESP_OK) return result;
+    result = nvs_set_str(handle, "device_name", name);
+    if (result == ESP_OK) result = nvs_commit(handle);
+    nvs_close(handle);
+    return result;
+}
 
 // Keep the active key immutable until reboot, including for recovery Wi-Fi.
 esp_err_t settings_save_access_key(const char *key)

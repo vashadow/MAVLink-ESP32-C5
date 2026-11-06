@@ -12,6 +12,7 @@
 #include "esp_netif.h"
 #include "esp_system.h"
 #include "esp_wifi.h"
+#include "mdns.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -61,12 +62,32 @@ static esp_err_t index_page(httpd_req_t *req)
     return httpd_resp_send(req, (const char *)index_start, index_end-index_start);
 }
 
+static void add_identity(cJSON *j)
+{
+    cJSON_AddStringToObject(j, "device_name", settings_device_name());
+    cJSON_AddStringToObject(j, "hostname", settings_hostname());
+    char host[MDNS_NAME_BUF_LEN] = {0}, address[MDNS_NAME_BUF_LEN+7] = {0};
+    if (mdns_hostname_get(host) == ESP_OK && host[0])
+        snprintf(address, sizeof(address), "%s.local", host);
+    cJSON_AddStringToObject(j, "mdns_hostname", address);
+}
+
+// Only the already-advertised name is public, so the login page identifies its device.
+static esp_err_t get_identity(httpd_req_t *req)
+{
+    headers(req);
+    cJSON *j = cJSON_CreateObject();
+    if (j) add_identity(j);
+    return send_json(req, j);
+}
+
 static esp_err_t get_settings(httpd_req_t *req)
 {
     headers(req);
     if (!authorized(req)) return ESP_OK;
     cJSON *j = cJSON_CreateObject();
     if (!j) return send_json(req, NULL);
+    add_identity(j);
     cJSON_AddStringToObject(j, "ssid", bridge_settings.ssid);
     cJSON_AddBoolToObject(j, "password_set", bridge_settings.password[0] != 0);
     cJSON_AddNumberToObject(j, "band", bridge_settings.band);
@@ -86,6 +107,7 @@ static esp_err_t get_status(httpd_req_t *req)
     if (!authorized(req)) return ESP_OK;
     cJSON *j = cJSON_CreateObject();
     if (!j) return send_json(req, NULL);
+    add_identity(j);
     wifi_ap_record_t ap;
     bool connected = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
     cJSON_AddBoolToObject(j, "connected", connected);
@@ -206,6 +228,35 @@ static esp_err_t change_access_key(httpd_req_t *req)
     return result;
 }
 
+static esp_err_t change_device_name(httpd_req_t *req)
+{
+    headers(req);
+    if (!authorized(req)) return ESP_OK;
+    char type[48];
+    if (httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type)) != ESP_OK || strcmp(type, "application/json"))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "JSON required");
+    if (reboot_pending || req->content_len <= 0 || req->content_len > 128)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid name request or reboot pending");
+    char body[129] = {0}, name[DEVICE_NAME_SIZE];
+    int offset = 0;
+    while (offset < req->content_len) {
+        int got = httpd_req_recv(req, body+offset, req->content_len-offset);
+        if (got <= 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Incomplete request");
+        offset += got;
+    }
+    cJSON *j = cJSON_Parse(body);
+    bool ok = cJSON_IsObject(j) && string_field(j, "device_name", name, sizeof(name)) && device_name_valid(name);
+    cJSON_Delete(j);
+    if (!ok) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+        "Use 1-32 ASCII letters, numbers or hyphens; start with a letter and end with a letter or number. No domain suffix.");
+    if (settings_save_device_name(name) != ESP_OK)
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save device name");
+    reboot_pending = true;
+    esp_err_t result = httpd_resp_sendstr(req, "Device name saved. Restarting in two seconds; reconnect using its IP or new name.");
+    if (xTaskCreate(restart_task, "restart", 2048, NULL, 2, NULL) != pdPASS) esp_restart();
+    return result;
+}
+
 static esp_err_t save_settings(httpd_req_t *req)
 {
     headers(req);
@@ -286,6 +337,8 @@ void settings_web_start(void)
     ESP_ERROR_CHECK(httpd_start(&server, &config));
     const httpd_uri_t routes[] = {
         {.uri="/", .method=HTTP_GET, .handler=index_page},
+        {.uri="/api/identity", .method=HTTP_GET, .handler=get_identity},
+        {.uri="/api/name", .method=HTTP_POST, .handler=change_device_name},
         {.uri="/api/settings", .method=HTTP_GET, .handler=get_settings},
         {.uri="/api/status", .method=HTTP_GET, .handler=get_status},
         {.uri="/api/settings", .method=HTTP_POST, .handler=save_settings},

@@ -12,6 +12,12 @@ not establish drone readiness. Firmware updates and gateway pairing reboot the
 telemetry device only; they do not reboot the flight controller. API field names
 and saved inventory IDs retain their existing format.
 
+Firmware 0.4.3 reports `device_name`, the DHCP `hostname` and the active
+`mdns_hostname` in status. The fleet API retains these fields; dashboard cards
+prefer the device-reported name and also show the independently configured
+inventory label and `.local` hostname. Older firmware falls back to its inventory
+label. Renaming the ESP does not rename its inventory ID or change MAVLink IDs.
+
 Requires Python 3.10+; only the standard library is used.
 
 On Windows, a desktop shortcut can target `pythonw.exe` with the absolute path to
