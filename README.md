@@ -5,6 +5,63 @@ Pixhawk running Skybrush ArduCopter, and a router-connected ground station.
 
 ## Status
 
+### Diagnostics and link health - 0.4.4
+
+The authenticated device status page/API and gateway now report:
+
+- Reset reason/code, boot count, previous boot's firmware version, running and
+  selected slots, exact OTA state, and an explicit `firmware_confirmed` flag.
+- The last accepted update target captured at boot. A mismatch is an investigation
+  warning, not proof of rollback; external flashing can also cause it.
+- Current/minimum free heap, Wi-Fi connection/disconnect events and last reason
+  code, UART framing/parity/FIFO/buffer/break/TX errors, UDP receive/send errors,
+  oversized/unknown-host drops, and UART chunks dropped with no resolved destination.
+- UART byte and UDP packet rates sampled on-device about once per second, plus
+  last-activity ages (`-1` means never since boot). Existing gateway poll rates
+  remain available for older firmware.
+
+`firmware_state=valid` with `firmware_confirmed=true` establishes explicit OTA
+acceptance. Factory, unavailable and undefined states are not labeled confirmed.
+The gateway requires explicit validity for new firmware; older devices retain the
+legacy check so they can be upgraded. A factory image may start an update but
+its resulting OTA image must confirm before the queue advances.
+
+Boot/update history uses a separate versioned NVS journal written only at boot
+and accepted updates. It starts with this release and cannot explain earlier
+fallbacks retrospectively. Persistence failure is reported without stopping
+telemetry. Names, credentials and network settings retain their existing storage.
+
+Counters are since boot and measure transport/driver events, not MAVLink message
+loss or radio packet loss. A UART queue can miss events under overload; no RX
+flush was added. UDP RX includes rejected datagrams, and TX counts each successful
+send, including each destination. Wi-Fi events include failed attempts and
+intentional disconnects. No-destination drops can occur during startup while
+Wi-Fi/DNS/discovery resolves. Activity ages wrap after about 49.7 days; 32-bit
+traffic counters wrap too, while the one-second rates handle counter wrap.
+
+Validation (2026-11-06): the ESP-IDF build and portable rate/counter-wrap test
+(ASan/UBSan) passed. All 63 gateway tests passed on Windows and Linux, including
+explicit OTA validity, unknown-state queue stopping, field filtering and
+fresh-only alerts. Both UI scripts passed syntax checks. The device status page
+and a read-only gateway preview displayed the new fields. Real gateway routing
+stayed stopped throughout testing.
+
+ShowDrone2 and then ShowDrone1 installed 0.4.4 and reported exact OTA state
+`valid`/confirmed. Settings/names were preserved and UART/UDP traffic resumed.
+Software restart counters and previous-version history persisted. A second
+installation on ShowDrone2 exercised saved update-target matching across a slot
+change and another restart. One FIFO overflow was observed on each initial OTA
+boot; following software restarts reported zero UART errors and steady polling
+showed no new errors. The initial overflow cause has not been established.
+
+The oversized UDP probe did not exercise the application drop counter: fragmented
+IPv4 packets are discarded before the socket with this build's reassembly setting.
+UART observation is not a controlled fault-injection test. Cold power-cycle,
+forced brownout/watchdog and Wi-Fi outage tests remain outstanding. No aircraft
+settings or commands were changed.
+
+The backlog, including the future notes page, is in [TODO.md](TODO.md).
+
 ### Device names — 0.4.3
 
 Settings now includes a persistent device name, such as `ShowDrone1`. It is shown

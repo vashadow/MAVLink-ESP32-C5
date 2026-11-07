@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "diagnostics.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,7 +50,24 @@ void bridge_ota_status(cJSON *j)
     const esp_partition_t *running = esp_ota_get_running_partition();
     cJSON_AddStringToObject(j, "firmware_version", esp_app_get_description()->version);
     cJSON_AddStringToObject(j, "firmware_slot", running->label);
+    esp_ota_img_states_t state;
+    esp_err_t result = esp_ota_get_state_partition(running, &state);
+    const char *name = "unavailable";
+    if (running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) name = "factory";
+    else if (result == ESP_OK) {
+        switch (state) {
+        case ESP_OTA_IMG_NEW: name = "new"; break;
+        case ESP_OTA_IMG_PENDING_VERIFY: name = "pending_verify"; break;
+        case ESP_OTA_IMG_VALID: name = "valid"; break;
+        case ESP_OTA_IMG_INVALID: name = "invalid"; break;
+        case ESP_OTA_IMG_ABORTED: name = "aborted"; break;
+        default: name = "undefined"; break;
+        }
+    }
+    cJSON_AddStringToObject(j, "firmware_state", name);
+    cJSON_AddBoolToObject(j, "firmware_confirmed", result == ESP_OK && state == ESP_OTA_IMG_VALID);
     cJSON_AddBoolToObject(j, "firmware_pending_verify", pending());
+    diagnostics_status(j);
     cJSON_AddNumberToObject(j, "uptime_seconds", esp_timer_get_time() / 1000000);
 }
 
@@ -114,5 +132,7 @@ esp_err_t bridge_ota_upload(httpd_req_t *req)
     if (result != ESP_OK) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Firmware validation failed; existing firmware retained");
     if (esp_ota_set_boot_partition(target) != ESP_OK)
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not select new firmware");
+    app.version[sizeof(app.version)-1] = 0;
+    diagnostics_update_selected(app.version, target->label);
     return httpd_resp_sendstr(req, "Firmware installed. Restarting. Keep this page open to verify the new firmware.");
 }

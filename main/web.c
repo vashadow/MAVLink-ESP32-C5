@@ -136,6 +136,7 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddNumberToObject(j, "udp_tx_errors", stats.udp_tx_errors);
     bridge_ota_note_status();
     bridge_ota_status(j);
+    bridge_link_status(j);
     cJSON_AddNumberToObject(j,"local_port",bridge_settings.local_port);
     discovery_status(j);
     destinations_status(j);

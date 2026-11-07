@@ -14,6 +14,7 @@ FIELDS = {'device_name', 'hostname', 'mdns_hostname', 'connected', 'recovery', '
           'uart_rx_bytes', 'uart_tx_bytes', 'udp_rx_packets', 'udp_tx_packets',
           'udp_tx_errors', 'firmware_version', 'firmware_slot',
           'firmware_pending_verify', 'uptime_seconds', 'reboot_pending','local_port','module_mac','discovery_enabled','paired_gateway','destination_source','discovered_gateway_ip','discovered_gateway_port'}
+FIELDS.update('reset_reason reset_reason_code boot_selected_slot boot_count diagnostics_saved previous_firmware_version boot_expected_version boot_expected_slot boot_unexpected_image free_heap_bytes minimum_free_heap_bytes idf_version firmware_state firmware_confirmed wifi_disconnects wifi_connections wifi_last_disconnect_reason uart_frame_errors uart_parity_errors uart_fifo_overflows uart_buffer_full uart_breaks uart_tx_errors udp_rx_errors udp_oversized_drops udp_rejected_host_drops udp_no_destination_drops rate_window_ms uart_rx_bytes_per_second uart_tx_bytes_per_second udp_rx_packets_per_second udp_tx_packets_per_second uart_rx_age_ms uart_tx_age_ms udp_rx_age_ms udp_tx_age_ms'.split())
 
 
 def utc_now():

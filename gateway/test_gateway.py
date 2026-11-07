@@ -23,6 +23,7 @@ class GatewayTests(unittest.TestCase):
                 self.end_headers()
                 body = b'not-json' if owner.mode == 'invalid' else json.dumps({
                     'connected': True, 'uart_rx_bytes': owner.counter, 'uptime_seconds': owner.uptime,
+                    'firmware_state':'valid', 'firmware_confirmed':True, 'boot_count':3, 'reset_reason':'software restart', 'uart_frame_errors':2, 'udp_oversized_drops':1, 'uart_rx_age_ms':17,
                     'firmware_version': 'test', 'bssid': '02:00:00:00:00:01',
                     'device_name':'ShowDrone2', 'hostname':'showdrone2', 'mdns_hostname':'showdrone2.local', 'password': 'must-not-leak',
                     'access_key': 'test-password'}).encode()
@@ -47,6 +48,8 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(snapshot['devices'][0]['status']['bssid'], '02:00:00:00:00:01')
         self.assertEqual(snapshot['devices'][0]['status']['device_name'], 'ShowDrone2')
         self.assertEqual(snapshot['devices'][0]['status']['mdns_hostname'], 'showdrone2.local')
+        for key, expected in {'firmware_state':'valid','firmware_confirmed':True,'boot_count':3,'reset_reason':'software restart','uart_frame_errors':2,'udp_oversized_drops':1,'uart_rx_age_ms':17}.items():
+            self.assertEqual(snapshot['devices'][0]['status'][key], expected)
         self.assertNotIn('test-password', json.dumps(snapshot))
         self.assertNotIn('must-not-leak', json.dumps(snapshot))
         self.mode = 'auth'

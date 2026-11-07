@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include "cJSON.h"
 #include <stdint.h>
 #include "esp_err.h"
 #include "destination_host.h"
@@ -38,5 +39,6 @@ const char *settings_device_name(void);
 const char *settings_hostname(void);
 esp_err_t settings_save_device_name(const char *name);
 void bridge_get_stats(bridge_stats_t *stats);
+void bridge_link_status(cJSON *status);
 bool bridge_in_recovery(void);
 void settings_web_start(void);

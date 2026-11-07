@@ -9,7 +9,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
-from firmware import inspect_image, FirmwareUpdates
+from firmware import inspect_image, FirmwareUpdates, firmware_confirmed
 from inventory import InventoryManager, ConflictError
 from server import make_server
 
@@ -38,6 +38,15 @@ class FirmwareTests(unittest.TestCase):
         self.up.start({'image_id':self.up.image['id'],'devices':['one','two']})
         self.up.thread.join(2);self.assertFalse(self.up.busy)
         return self.up.snapshot()['job']
+
+    def test_explicit_ota_state_cannot_be_mistaken_for_confirmation(self):
+        legacy = {'firmware_pending_verify': False}
+        self.assertTrue(firmware_confirmed(legacy))
+        for state in ('factory', 'unavailable', 'undefined', 'new', 'pending_verify', 'invalid', 'aborted'):
+            self.assertFalse(firmware_confirmed(dict(legacy, firmware_state=state, firmware_confirmed=True)))
+        self.assertFalse(firmware_confirmed(dict(legacy, firmware_state='valid', firmware_confirmed=False)))
+        self.assertFalse(firmware_confirmed(dict(legacy, firmware_state='valid')))
+        self.assertTrue(firmware_confirmed(dict(legacy, firmware_state='valid', firmware_confirmed=True)))
 
     def test_image_rejection(self):
         self.assertEqual(inspect_image(image())['version'],'9.9.9')
@@ -130,7 +139,7 @@ class FirmwareTests(unittest.TestCase):
             def getresponse(self):return self
             def read(self,*args):return b'ok'
             def close(self):pass
-        for after in (baseline,dict(baseline,firmware_slot='ota_1',firmware_version='wrong'),dict(baseline,firmware_slot='ota_1',firmware_version='9.9.9',firmware_pending_verify=True)):
+        for after in (baseline,dict(baseline,firmware_slot='ota_1',firmware_version='wrong'),dict(baseline,firmware_slot='ota_1',firmware_version='9.9.9',firmware_pending_verify=True),dict(baseline,firmware_slot='ota_1',firmware_version='9.9.9',firmware_state='unavailable',firmware_confirmed=False)):
             calls=[0]
             def status(device):
                 calls[0]+=1

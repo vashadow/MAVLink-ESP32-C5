@@ -1,4 +1,7 @@
 #include "ota.h"
+#include "diagnostics.h"
+#include "link_health.h"
+#include "esp_timer.h"
 #include "discovery.h"
 #include "destinations.h"
 #include <errno.h>
@@ -34,6 +37,84 @@ static const char *TAG = "bridge";
 static int udp_socket;
 static atomic_bool recovery;
 static atomic_uint uart_rx_bytes, uart_tx_bytes, udp_rx_packets, udp_tx_packets, udp_tx_errors;
+static QueueHandle_t uart_events;
+static atomic_uint wifi_disconnects, wifi_connections, wifi_last_disconnect_reason;
+static atomic_uint uart_frame_errors, uart_parity_errors, uart_fifo_overflows, uart_buffer_full, uart_breaks, uart_tx_errors;
+static atomic_uint udp_rx_errors, udp_oversized_drops, udp_rejected_host_drops, udp_no_destination_drops;
+static atomic_uint last_activity_ms[4];
+static atomic_bool activity_seen[4];
+static portMUX_TYPE rate_lock = portMUX_INITIALIZER_UNLOCKED;
+static double rates[4];
+static uint32_t rate_window_ms;
+
+static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+static void activity(unsigned index)
+{
+    atomic_store(&last_activity_ms[index], now_ms());
+    atomic_store(&activity_seen[index], true);
+}
+
+void bridge_link_status(cJSON *j)
+{
+#define COUNTER(field) cJSON_AddNumberToObject(j, #field, atomic_load(&field))
+    COUNTER(wifi_disconnects); COUNTER(wifi_connections); COUNTER(wifi_last_disconnect_reason);
+    COUNTER(uart_frame_errors); COUNTER(uart_parity_errors); COUNTER(uart_fifo_overflows);
+    COUNTER(uart_buffer_full); COUNTER(uart_breaks); COUNTER(uart_tx_errors);
+    COUNTER(udp_rx_errors); COUNTER(udp_oversized_drops); COUNTER(udp_rejected_host_drops); COUNTER(udp_no_destination_drops);
+#undef COUNTER
+    const char *rate_names[] = {"uart_rx_bytes_per_second", "uart_tx_bytes_per_second", "udp_rx_packets_per_second", "udp_tx_packets_per_second"};
+    const char *age_names[] = {"uart_rx_age_ms", "uart_tx_age_ms", "udp_rx_age_ms", "udp_tx_age_ms"};
+    double snapshot[4];
+    uint32_t window;
+    portENTER_CRITICAL(&rate_lock);
+    memcpy(snapshot, rates, sizeof(snapshot));
+    window = rate_window_ms;
+    portEXIT_CRITICAL(&rate_lock);
+    cJSON_AddNumberToObject(j, "rate_window_ms", window);
+    for (unsigned i = 0; i < 4; i++) {
+        if (window) cJSON_AddNumberToObject(j, rate_names[i], snapshot[i]);
+        // -1 means no activity since this boot. Ages use wrapping uptime millis.
+        double age = -1;
+        if (atomic_load(&activity_seen[i])) { uint32_t last = atomic_load(&last_activity_ms[i]); age = (uint32_t)(now_ms() - last); }
+        cJSON_AddNumberToObject(j, age_names[i], age);
+    }
+}
+
+static void link_sampler(void *arg)
+{
+    uint32_t previous[4] = {0};
+    uint32_t sampled = now_ms();
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        uint32_t current[] = {atomic_load(&uart_rx_bytes), atomic_load(&uart_tx_bytes), atomic_load(&udp_rx_packets), atomic_load(&udp_tx_packets)};
+        uint32_t now = now_ms(), elapsed = now - sampled;
+        double next[4];
+        for (unsigned i = 0; i < 4; i++) next[i] = link_rate(current[i], previous[i], elapsed);
+        portENTER_CRITICAL(&rate_lock);
+        memcpy(rates, next, sizeof(rates));
+        rate_window_ms = elapsed;
+        portEXIT_CRITICAL(&rate_lock);
+        memcpy(previous, current, sizeof(previous));
+        sampled = now;
+    }
+}
+
+static void uart_event_monitor(void *arg)
+{
+    uart_event_t event;
+    for (;;) {
+        if (xQueueReceive(uart_events, &event, portMAX_DELAY) != pdTRUE) continue;
+        switch (event.type) {
+        case UART_FRAME_ERR: atomic_fetch_add(&uart_frame_errors, 1); break;
+        case UART_PARITY_ERR: atomic_fetch_add(&uart_parity_errors, 1); break;
+        case UART_FIFO_OVF: atomic_fetch_add(&uart_fifo_overflows, 1); break;
+        case UART_BUFFER_FULL: atomic_fetch_add(&uart_buffer_full, 1); break;
+        case UART_BREAK: atomic_fetch_add(&uart_breaks, 1); break;
+        default: break;
+        }
+        // Observe only: the data task owns reading; never flush traffic here.
+    }
+}
 
 bool bridge_in_recovery(void) { return atomic_load(&recovery); }
 
@@ -49,11 +130,14 @@ void bridge_get_stats(bridge_stats_t *s)
 static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        atomic_fetch_add(&wifi_disconnects, 1);
+        atomic_store(&wifi_last_disconnect_reason, ((wifi_event_sta_disconnected_t *)data)->reason);
         destinations_connection(false);
         discovery_reset();
         xEventGroupClearBits(bridge_events, WIFI_READY | UART_ACTIVITY);
     }
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        if (!(xEventGroupGetBits(bridge_events) & WIFI_READY)) atomic_fetch_add(&wifi_connections, 1);
         destinations_connection(true);
         xEventGroupSetBits(bridge_events, WIFI_READY);
         const ip_event_got_ip_t *event = data;
@@ -188,19 +272,21 @@ static void uart_to_udp(void *arg)
         int count = uart_read_bytes(FC_UART, buffer, sizeof(buffer), pdMS_TO_TICKS(10));
         if (count <= 0) continue;
         atomic_fetch_add(&uart_rx_bytes, count);
+        activity(0);
         xEventGroupSetBits(bridge_events, UART_ACTIVITY);
         struct sockaddr_in discovered;
         bool paired = discovery_destination(&discovered);
         struct sockaddr_in destinations[2];
         int destination_count = destinations_snapshot(destinations);
         int targets = paired ? 1 : destination_count;
+        if (!targets) atomic_fetch_add(&udp_no_destination_drops, 1);
         for (int i = 0; i < targets; i++) {
             const struct sockaddr_in *target = paired ? &discovered : &destinations[i];
             int sent = sendto(udp_socket, buffer, count, 0,
                               (const struct sockaddr *)target, sizeof(*target));
             if (sent != count) {
                 atomic_fetch_add(&udp_tx_errors, 1);
-            } else atomic_fetch_add(&udp_tx_packets, 1);
+            } else { atomic_fetch_add(&udp_tx_packets, 1); activity(3); }
         }
     }
 }
@@ -215,12 +301,15 @@ static void udp_to_uart(void *arg)
         int count = recvfrom(udp_socket, buffer, sizeof(buffer), 0,
                              (struct sockaddr *)&source, &length);
         if (count < 0) {
+            atomic_fetch_add(&udp_rx_errors, 1);
             ESP_LOGW(TAG, "UDP RX: errno=%d", errno);
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
         atomic_fetch_add(&udp_rx_packets, 1);
+        activity(2);
         if (count > 2048) {
+            atomic_fetch_add(&udp_oversized_drops, 1);
             ESP_LOGW(TAG, "Oversized UDP datagram dropped");
             continue;
         }
@@ -234,10 +323,11 @@ static void udp_to_uart(void *arg)
         else for (int i = 0; i < destination_count; i++) {
             if (source.sin_addr.s_addr == destinations[i].sin_addr.s_addr) allowed = true;
         }
+        if (!allowed) atomic_fetch_add(&udp_rejected_host_drops, 1);
         if (allowed && count > 0) {
             int written = uart_write_bytes(FC_UART, buffer, count);
-            if (written > 0) atomic_fetch_add(&uart_tx_bytes, written);
-            if (written != count) ESP_LOGW(TAG, "UART TX incomplete");
+            if (written > 0) { atomic_fetch_add(&uart_tx_bytes, written); activity(1); }
+            if (written != count) { atomic_fetch_add(&uart_tx_errors, 1); ESP_LOGW(TAG, "UART TX incomplete"); }
         }
     }
 }
@@ -259,6 +349,7 @@ void app_main(void)
         result = nvs_flash_init();
     }
     ESP_ERROR_CHECK(result);
+    diagnostics_init();
     settings_init();
     discovery_init();
     gpio_config_t button = {.pin_bit_mask = 1ULL << 28, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
@@ -297,7 +388,9 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(uart_param_config(FC_UART, &uart));
     ESP_ERROR_CHECK(uart_set_pin(FC_UART, FC_TX, FC_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
-    ESP_ERROR_CHECK(uart_driver_install(FC_UART, 8192, 8192, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_driver_install(FC_UART, 8192, 8192, 32, &uart_events, 0));
+    configASSERT(xTaskCreate(uart_event_monitor, "uart_events", 2048, NULL, 6, NULL) == pdPASS);
+    configASSERT(xTaskCreate(link_sampler, "link_sample", 3072, NULL, 2, NULL) == pdPASS);
     destinations_start();
     udp_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     struct sockaddr_in local = {.sin_family = AF_INET,

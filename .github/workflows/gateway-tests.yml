@@ -27,3 +27,5 @@ jobs:
           build/test-destination-host
           cc -std=c11 -Wall -Wextra -Werror -I main tests/test_device_name.c main/device_name.c -o build/test-device-name
           build/test-device-name
+          cc -std=c11 -Wall -Wextra -Werror -I main tests/test_link_health.c -o build/test-link-health
+          build/test-link-health

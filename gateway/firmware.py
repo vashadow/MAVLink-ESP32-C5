@@ -28,6 +28,14 @@ def inspect_image(data):
     return {'version':version, 'project':project, 'size':len(data), 'sha256':hashlib.sha256(data).hexdigest()}
 
 
+def firmware_confirmed(status):
+    # New devices must report explicit validity. Older devices retain the legacy
+    # check so a fleet can migrate without becoming impossible to update.
+    if 'firmware_state' in status:
+        return status.get('firmware_state') == 'valid' and status.get('firmware_confirmed') is True and status.get('firmware_pending_verify') is False
+    return status.get('firmware_pending_verify') is False
+
+
 class FirmwareUpdates:
     def __init__(self, manager, timeout=100, interval=2):
         self.manager = manager
@@ -135,7 +143,7 @@ class FirmwareUpdates:
         self._change(index, state='preflight')
         before = self._status(device)
         slots = {'factory':'ota_0', 'ota_0':'ota_1', 'ota_1':'ota_0'}
-        if not before or before.get('connected') is not True or before.get('firmware_slot') not in slots or before.get('firmware_pending_verify') is not False or before.get('reboot_pending') is not False:
+        if not before or before.get('connected') is not True or before.get('firmware_slot') not in slots or not (firmware_confirmed(before) or (before.get('firmware_slot') == 'factory' and before.get('firmware_state') == 'factory' and before.get('firmware_pending_verify') is False)) or before.get('reboot_pending') is not False:
             raise ValueError('Telemetry device must be reachable, router-connected and running confirmed firmware before updating.')
         expected = slots[before['firmware_slot']]
         if self.stop.is_set():
@@ -159,7 +167,7 @@ class FirmwareUpdates:
             if status and status.get('firmware_slot') == expected:
                 if status.get('firmware_version') != image['version']:
                     raise ValueError('Unexpected firmware version after reboot. Queue stopped.')
-                if status.get('connected') is True and status.get('firmware_pending_verify') is False and status.get('reboot_pending') is False:
+                if status.get('connected') is True and firmware_confirmed(status) and status.get('reboot_pending') is False:
                     self._change(index, state='confirmed', confirmed=utc_now(), version=status['firmware_version'], slot=expected, message='Online in the new slot; firmware confirmed.')
                     return
         raise ValueError('Could not confirm the new firmware before timeout. Queue stopped; check for rollback or an offline device.')

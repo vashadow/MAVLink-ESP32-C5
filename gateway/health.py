@@ -111,6 +111,12 @@ class HealthMonitor:
                             alert(identity, 'weak_wifi', 'warning', 'Wi-Fi signal is weak (at or below -75 dBm; clears at -70 dBm).')
                     if status.get('firmware_pending_verify') is True:
                         alert(identity, 'firmware_pending', 'warning', 'Firmware is awaiting post-reboot confirmation.')
+                    if status.get('boot_unexpected_image') is True:
+                        alert(identity, 'boot_unexpected_image', 'warning', 'Running firmware differs from the last accepted update target; investigate rollback or external flashing.')
+                    if status.get('diagnostics_saved') is False:
+                        alert(identity, 'diagnostics_unsaved', 'warning', 'Telemetry device could not save boot/update history.')
+                    if status.get('firmware_state') in ('unavailable', 'undefined', 'invalid', 'aborted'):
+                        alert(identity, 'firmware_state_unknown', 'warning', 'Firmware verification state is unavailable or invalid; inspect before updating.')
                     version = status.get('firmware_version')
                     if isinstance(version, str) and version:
                         versions.setdefault(version, []).append(identity)

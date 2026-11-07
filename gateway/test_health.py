@@ -64,6 +64,15 @@ class HealthTests(unittest.TestCase):
         self.health.update(f,now=140);self.assertNotIn('repeated_disconnects',self.kinds())
         f['routing']['running']=False;self.health.update(f,now=141);self.assertIn('routing_stopped',self.kinds())
 
+    def test_boot_diagnostics_alerts_only_use_fresh_samples(self):
+        f=fleet();s=f['devices'][0]['status']
+        s.update(boot_unexpected_image=True, diagnostics_saved=False, firmware_state='unavailable')
+        self.health.update(f,now=0)
+        expected={'boot_unexpected_image','diagnostics_unsaved','firmware_state_unknown'}
+        self.assertTrue(expected <= self.kinds())
+        f['devices'][0]['online']=False;self.health.update(f,now=1)
+        self.assertFalse(expected & self.kinds())
+
     def test_firmware_comparison_ignores_offline(self):
         f=fleet();two=copy.deepcopy(f['devices'][0]);two['id']='two';two['status']['firmware_version']='0.3.3';f['devices'].append(two)
         self.health.update(f,now=0);self.assertIn('firmware_mixed',self.kinds())
