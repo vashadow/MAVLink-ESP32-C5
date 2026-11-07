@@ -11,6 +11,42 @@
 #include "nvs.h"
 
 bridge_settings_t bridge_settings;
+network_policy_t network_policy = {.version=1, .backup_band=0, .roam_threshold=-75, .roam_gain=12};
+typedef struct {
+    uint32_t version;
+    bridge_settings_t settings;
+    network_policy_t network;
+    char name[DEVICE_NAME_SIZE];
+    bool auto_recovery;
+} profile_t;
+
+const char *network_policy_validate(const network_policy_t *p, const bridge_settings_t *s)
+{
+    if (p->version != 1 || !memchr(p->backup_ssid, 0, sizeof(p->backup_ssid)) ||
+        !memchr(p->backup_password, 0, sizeof(p->backup_password))) return "Invalid network policy format";
+    if (p->backup_band != 0 && p->backup_band != 2 && p->backup_band != 5) return "Invalid backup band";
+    if (p->backup_ssid[0] && (!s->ssid[0] || strlen(p->backup_password)<8 || strlen(p->backup_password)>63))
+        return "Backup Wi-Fi needs a primary network and an 8-63 byte password";
+    if (p->backup_ssid[0] && !strcmp(p->backup_ssid, s->ssid) && p->backup_band==s->band)
+        return "Backup network must differ by SSID or band";
+    if (p->roam_threshold < -90 || p->roam_threshold > -60 || p->roam_gain < 8 || p->roam_gain > 25)
+        return "Roaming threshold must be -90 to -60 dBm and gain 8-25 dB";
+    return NULL;
+}
+
+esp_err_t settings_save_profile(const bridge_settings_t *s, bool recovery, const char *name, const network_policy_t *p)
+{
+    if (settings_validate(s) || !device_name_valid(name) || network_policy_validate(p,s)) return ESP_ERR_INVALID_ARG;
+    profile_t profile = {.version=1, .settings=*s, .network=*p, .auto_recovery=recovery};
+    strlcpy(profile.name, name, sizeof(profile.name));
+    nvs_handle_t handle;
+    esp_err_t result=nvs_open("bridge",NVS_READWRITE,&handle);
+    if (result!=ESP_OK) return result;
+    result=nvs_set_blob(handle,"profile_v1",&profile,sizeof(profile));
+    if (result==ESP_OK) result=nvs_commit(handle);
+    nvs_close(handle);
+    return result;
+}
 static char access_key[64];
 static bool auto_recovery;
 static char device_name[DEVICE_NAME_SIZE], hostname[DEVICE_NAME_SIZE];
@@ -61,15 +97,7 @@ const char *settings_validate(const bridge_settings_t *s)
 
 esp_err_t settings_save(const bridge_settings_t *s, bool enable_auto_recovery)
 {
-    if (settings_validate(s)) return ESP_ERR_INVALID_ARG;
-    nvs_handle_t handle;
-    esp_err_t result = nvs_open("bridge", NVS_READWRITE, &handle);
-    if (result != ESP_OK) return result;
-    result = nvs_set_blob(handle, "settings_v2", s, sizeof(*s));
-    if (result == ESP_OK) result = nvs_set_u8(handle, "auto_recovery", enable_auto_recovery ? 1 : 0);
-    if (result == ESP_OK) result = nvs_commit(handle);
-    nvs_close(handle);
-    return result;
+    return settings_save_profile(s, enable_auto_recovery, settings_device_name(), &network_policy);
 }
 
 void settings_init(void)
@@ -122,6 +150,16 @@ void settings_init(void)
     if (nvs_get_u8(handle, "auto_recovery", &saved_auto_recovery) != ESP_OK || saved_auto_recovery > 1)
         saved_auto_recovery = 0;
     auto_recovery = saved_auto_recovery == 1;
+    profile_t profile;
+    size = sizeof(profile);
+    if (nvs_get_blob(handle,"profile_v1",&profile,&size)==ESP_OK && size==sizeof(profile) &&
+        profile.version==1 && memchr(profile.name,0,sizeof(profile.name)) &&
+        !settings_validate(&profile.settings) && device_name_valid(profile.name) &&
+        !network_policy_validate(&profile.network,&profile.settings)) {
+        bridge_settings=profile.settings; network_policy=profile.network; auto_recovery=profile.auto_recovery;
+        strlcpy(device_name,profile.name,sizeof(device_name));
+        device_name_hostname(device_name,hostname);
+    }
     size = sizeof(access_key);
     result = nvs_get_str(handle, "access_key", access_key, &size);
     if (result != ESP_OK || !settings_valid_access_key(access_key)) {
@@ -145,14 +183,7 @@ const char *settings_access_key(void) { return access_key; }
 // Active identity stays immutable until reboot, like the transport settings.
 esp_err_t settings_save_device_name(const char *name)
 {
-    if (!device_name_valid(name)) return ESP_ERR_INVALID_ARG;
-    nvs_handle_t handle;
-    esp_err_t result = nvs_open("bridge", NVS_READWRITE, &handle);
-    if (result != ESP_OK) return result;
-    result = nvs_set_str(handle, "device_name", name);
-    if (result == ESP_OK) result = nvs_commit(handle);
-    nvs_close(handle);
-    return result;
+    return settings_save_profile(&bridge_settings, settings_auto_recovery(), name, &network_policy);
 }
 
 // Keep the active key immutable until reboot, including for recovery Wi-Fi.

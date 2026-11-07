@@ -20,6 +20,8 @@ static bool pending(void)
            state == ESP_OTA_IMG_PENDING_VERIFY;
 }
 
+bool bridge_ota_pending_verification(void) { return pending(); }
+
 static void health_task(void *arg)
 {
     // Initialization has completed. Require a working authenticated management link

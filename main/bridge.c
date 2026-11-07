@@ -1,6 +1,8 @@
 #include "ota.h"
 #include "diagnostics.h"
 #include "link_health.h"
+#include "wifi_policy.h"
+#include "notes.h"
 #include "esp_timer.h"
 #include "discovery.h"
 #include "destinations.h"
@@ -35,7 +37,10 @@
 static EventGroupHandle_t bridge_events;
 static const char *TAG = "bridge";
 static int udp_socket;
-static atomic_bool recovery;
+static atomic_bool recovery, management_paused;
+static atomic_uint identify_until_ms, wifi_profile, wifi_profile_switches, roam_scans, roam_attempts, roam_scan_errors;
+void bridge_identify(unsigned seconds) { atomic_store(&identify_until_ms, (uint32_t)(esp_timer_get_time()/1000)+seconds*1000); }
+void bridge_network_pause(bool paused) { atomic_store(&management_paused,paused); }
 static atomic_uint uart_rx_bytes, uart_tx_bytes, udp_rx_packets, udp_tx_packets, udp_tx_errors;
 static QueueHandle_t uart_events;
 static atomic_uint wifi_disconnects, wifi_connections, wifi_last_disconnect_reason;
@@ -58,6 +63,13 @@ void bridge_link_status(cJSON *j)
 {
 #define COUNTER(field) cJSON_AddNumberToObject(j, #field, atomic_load(&field))
     COUNTER(wifi_disconnects); COUNTER(wifi_connections); COUNTER(wifi_last_disconnect_reason);
+    cJSON_AddNumberToObject(j,"management_api_version",1);
+    COUNTER(wifi_profile_switches); COUNTER(roam_scans); COUNTER(roam_attempts); COUNTER(roam_scan_errors);
+    cJSON_AddStringToObject(j,"wifi_profile",atomic_load(&wifi_profile)?"backup":"primary");
+    cJSON_AddStringToObject(j,"wifi_ssid",atomic_load(&wifi_profile)?network_policy.backup_ssid:bridge_settings.ssid);
+    cJSON_AddBoolToObject(j,"roaming_enabled",network_policy.roaming);
+    cJSON_AddBoolToObject(j,"identify_active", (int32_t)(atomic_load(&identify_until_ms)-now_ms())>0 && atomic_load(&identify_until_ms)!=0);
+    cJSON_AddBoolToObject(j,"backup_wifi_configured",network_policy.backup_ssid[0]!=0);
     COUNTER(uart_frame_errors); COUNTER(uart_parity_errors); COUNTER(uart_fifo_overflows);
     COUNTER(uart_buffer_full); COUNTER(uart_breaks); COUNTER(uart_tx_errors);
     COUNTER(udp_rx_errors); COUNTER(udp_oversized_drops); COUNTER(udp_rejected_host_drops); COUNTER(udp_no_destination_drops);
@@ -168,27 +180,102 @@ static void start_recovery(void)
     ESP_LOGW(TAG, "Recovery Wi-Fi: %s; open http://192.168.4.1 (device key is the Wi-Fi password)", ap.ap.ssid);
 }
 
+static esp_err_t configure_profile(unsigned profile,const uint8_t *bssid)
+{
+    wifi_config_t config={0};
+    const char *ssid=profile?network_policy.backup_ssid:bridge_settings.ssid;
+    memcpy(config.sta.ssid,ssid,strlen(ssid));
+    strlcpy((char *)config.sta.password,profile?network_policy.backup_password:bridge_settings.password,sizeof(config.sta.password));
+    config.sta.threshold.authmode=WIFI_AUTH_WPA2_PSK;
+    config.sta.scan_method=WIFI_ALL_CHANNEL_SCAN;
+    config.sta.sort_method=WIFI_CONNECT_AP_BY_SIGNAL;
+    if (bssid) { config.sta.bssid_set=true; memcpy(config.sta.bssid,bssid,6); }
+    int band=profile?network_policy.backup_band:bridge_settings.band;
+    esp_err_t result=esp_wifi_set_band_mode(band==5?WIFI_BAND_MODE_5G_ONLY:band==2?WIFI_BAND_MODE_2G_ONLY:WIFI_BAND_MODE_AUTO);
+    if (result==ESP_OK) result=esp_wifi_set_config(WIFI_IF_STA,&config);
+    return result;
+}
+
+static bool roaming_candidate(roam_candidate_t *tracker,uint8_t target[6])
+{
+    wifi_ap_record_t current,after;
+    if (esp_wifi_sta_get_ap_info(&current)!=ESP_OK || current.rssi>network_policy.roam_threshold) return false;
+    wifi_scan_config_t scan={.ssid=current.ssid,.scan_type=WIFI_SCAN_TYPE_ACTIVE,
+        .scan_time.active={.min=10,.max=40},.home_chan_dwell_time=100};
+    atomic_fetch_add(&roam_scans,1);
+    if (esp_wifi_scan_start(&scan,true)!=ESP_OK) { atomic_fetch_add(&roam_scan_errors,1); return false; }
+    uint16_t count=32;
+    wifi_ap_record_t *records=calloc(count,sizeof(*records));
+    if (!records) { esp_wifi_clear_ap_list(); atomic_fetch_add(&roam_scan_errors,1); return false; }
+    esp_err_t result=esp_wifi_scan_get_ap_records(&count,records);
+    if (result!=ESP_OK) { free(records); esp_wifi_clear_ap_list(); atomic_fetch_add(&roam_scan_errors,1); return false; }
+    int best=-1;
+    if (esp_wifi_sta_get_ap_info(&after)==ESP_OK && !memcmp(after.bssid,current.bssid,6)) {
+        for (unsigned i=0;i<count;i++) {
+            if (strcmp((char *)records[i].ssid,(char *)current.ssid) || !memcmp(records[i].bssid,current.bssid,6) ||
+                records[i].authmode!=current.authmode ||
+                !wifi_roam_better(after.rssi,records[i].rssi,network_policy.roam_threshold,network_policy.roam_gain)) continue;
+            if (best<0 || records[i].rssi>records[best].rssi) best=i;
+        }
+    }
+    bool confirmed=false;
+    if (best>=0) { memcpy(target,records[best].bssid,6); confirmed=wifi_roam_confirm(tracker,target); }
+    else tracker->observations=0;
+    free(records);
+    return confirmed;
+}
+
 static void network_manager(void *arg)
 {
-    TickType_t disconnected_at = xTaskGetTickCount();
-    TickType_t retry_at = disconnected_at;
-    TickType_t held_at = 0;
-    bool holding = false;
+    uint32_t disconnected_at=now_ms(), retry_at=disconnected_at, profile_at=disconnected_at;
+    uint32_t held_at=0, weak_at=0, scan_at=0, pinned_at=0;
+    bool holding=false, weak=false, pinned=false;
+    roam_candidate_t candidate={0};
     for (;;) {
-        TickType_t now = xTaskGetTickCount();
-        bool ready = (xEventGroupGetBits(bridge_events) & WIFI_READY) != 0;
-        if (ready) disconnected_at = now;
-        if (!gpio_get_level(GPIO_NUM_28)) {
-            if (!holding) { holding = true; held_at = now; }
-        } else holding = false;
+        uint32_t now=now_ms();
+        bool ready=(xEventGroupGetBits(bridge_events)&WIFI_READY)!=0;
+        if (ready) { disconnected_at=now; profile_at=now; }
+        if (!gpio_get_level(GPIO_NUM_28)) { if (!holding) { holding=true; held_at=now; } }
+        else holding=false;
         if (!bridge_in_recovery()) {
-            if (!bridge_settings.ssid[0] || (settings_auto_recovery() && !ready && now-disconnected_at >= pdMS_TO_TICKS(30000)) ||
-                (holding && now-held_at >= pdMS_TO_TICKS(3000))) {
-                start_recovery();
-            } else if (!ready && now-retry_at >= pdMS_TO_TICKS(3000)) {
-                esp_err_t result = esp_wifi_connect();
-                if (result != ESP_OK) ESP_LOGW(TAG, "Connect: %s", esp_err_to_name(result));
-                retry_at = now;
+            unsigned recovery_ms=network_policy.backup_ssid[0]?45000:30000;
+            if (!bridge_settings.ssid[0] || (settings_auto_recovery() && !ready && now-disconnected_at>=recovery_ms) ||
+                (holding && now-held_at>=3000)) start_recovery();
+            else if (!ready) {
+                weak=false; candidate.observations=0;
+                if (pinned && now-pinned_at>=10000) {
+                    esp_wifi_disconnect(); configure_profile(atomic_load(&wifi_profile),NULL); pinned=false;
+                }
+                if (network_policy.backup_ssid[0] && now-profile_at>=20000) {
+                    esp_wifi_disconnect();
+                    unsigned next=1-atomic_load(&wifi_profile);
+                    if (configure_profile(next,NULL)==ESP_OK) {
+                        atomic_store(&wifi_profile,next); atomic_fetch_add(&wifi_profile_switches,1);
+                    }
+                    profile_at=now; pinned=false;
+                }
+                if (now-retry_at>=3000) {
+                    esp_err_t result=esp_wifi_connect();
+                    if (result!=ESP_OK) ESP_LOGW(TAG,"Connect: %s",esp_err_to_name(result));
+                    retry_at=now;
+                }
+            } else if (network_policy.roaming && !atomic_load(&management_paused) && !bridge_ota_pending_verification()) {
+                wifi_ap_record_t ap;
+                if (esp_wifi_sta_get_ap_info(&ap)==ESP_OK && ap.rssi<=network_policy.roam_threshold) {
+                    if (!weak) { weak=true; weak_at=now; }
+                    if (now-weak_at>=10000 && now-scan_at>=60000) {
+                        uint8_t target[6]; scan_at=now;
+                        if (roaming_candidate(&candidate,target) && !bridge_in_recovery() &&
+                            !atomic_load(&management_paused) && (xEventGroupGetBits(bridge_events)&WIFI_READY)) {
+                            esp_wifi_disconnect();
+                            if (configure_profile(atomic_load(&wifi_profile),target)==ESP_OK) {
+                                pinned=true; pinned_at=now_ms(); atomic_fetch_add(&roam_attempts,1);
+                                esp_wifi_connect(); retry_at=now_ms();
+                            }
+                            candidate.observations=0;
+                        }
+                    }
+                } else { weak=false; candidate.observations=0; }
             }
         }
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -200,6 +287,12 @@ static void status_led(void *arg)
     ESP_LOGI(TAG, "LED: slow blink=connecting, single pulse=Wi-Fi ready, double pulse=UART activity");
     for (;;) {
         EventBits_t bits = xEventGroupGetBits(bridge_events);
+        uint32_t until=atomic_load(&identify_until_ms);
+        if (until && (int32_t)(until-now_ms())>0) {
+            gpio_set_level(USER_LED,0); vTaskDelay(pdMS_TO_TICKS(70));
+            gpio_set_level(USER_LED,1); vTaskDelay(pdMS_TO_TICKS(70));
+            continue;
+        }
         if (bridge_in_recovery()) {
             for (int i = 0; i < 3; i++) {
                 gpio_set_level(USER_LED, 0);
@@ -351,6 +444,7 @@ void app_main(void)
     ESP_ERROR_CHECK(result);
     diagnostics_init();
     settings_init();
+    notes_init();
     discovery_init();
     gpio_config_t button = {.pin_bit_mask = 1ULL << 28, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
     ESP_ERROR_CHECK(gpio_config(&button));
@@ -366,7 +460,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     wifi_config_t wifi = {0};
-    strlcpy((char *)wifi.sta.ssid, bridge_settings.ssid, sizeof(wifi.sta.ssid));
+    memcpy(wifi.sta.ssid,bridge_settings.ssid,strlen(bridge_settings.ssid));
     strlcpy((char *)wifi.sta.password, bridge_settings.password, sizeof(wifi.sta.password));
     wifi.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
     // On connection, consider all matching APs in the configured band rather than
@@ -408,6 +502,10 @@ void app_main(void)
     if (mdns_result == ESP_OK) mdns_result = mdns_hostname_set(settings_hostname());
     if (mdns_result == ESP_OK) mdns_result = mdns_instance_name_set(settings_device_name());
     if (mdns_result == ESP_OK) mdns_result = mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
+    if (mdns_result == ESP_OK) {
+        mdns_txt_item_t txt[]={{"device_name",settings_device_name()},{"api","1"}};
+        mdns_service_add(NULL,"_mavbridge","_tcp",80,txt,2);
+    }
     if (mdns_result != ESP_OK) ESP_LOGW(TAG, "mDNS unavailable: %s", esp_err_to_name(mdns_result));
     discovery_start();
     configASSERT(xTaskCreate(network_manager, "network", 4096, NULL, 3, NULL) == pdPASS);

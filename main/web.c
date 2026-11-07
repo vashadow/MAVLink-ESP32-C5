@@ -1,4 +1,6 @@
 #include "ota.h"
+#include "notes.h"
+#include "management.h"
 #include "discovery.h"
 #include "destinations.h"
 #include "esp_ota_ops.h"
@@ -184,7 +186,9 @@ static esp_err_t upload_firmware(httpd_req_t *req)
     headers(req);
     if (!authorized(req)) return ESP_OK;
     if (reboot_pending) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Reboot already pending");
+    bridge_network_pause(true);
     esp_err_t result = bridge_ota_upload(req);
+    bridge_network_pause(false);
     // Only successful upload selects a different boot partition.
     if (esp_ota_get_boot_partition() != esp_ota_get_running_partition()) {
         reboot_pending = true;
@@ -297,6 +301,7 @@ static esp_err_t save_settings(httpd_req_t *req)
     }
     cJSON_Delete(j);
     const char *error = ok ? settings_validate(&next) : "Missing or invalid field";
+    if (!error) error=network_policy_validate(&network_policy,&next);
     if (error) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, error);
     // Settings apply only on reboot; transport tasks keep an immutable active configuration.
     if (settings_save(&next, next_auto_recovery) != ESP_OK)
@@ -326,17 +331,61 @@ static esp_err_t pair_gateway(httpd_req_t *req)
     return result;
 }
 
+static bool management_authorized(httpd_req_t *req,bool writing)
+{
+    headers(req);
+    if (!authorized(req)) return false;
+    if (writing && reboot_pending) { httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Reboot already pending"); return false; }
+    return true;
+}
+static void schedule_restart(bool restart)
+{
+    if (!restart) return;
+    reboot_pending=true;
+    if (xTaskCreate(restart_task,"restart",2048,NULL,2,NULL)!=pdPASS) esp_restart();
+}
+static esp_err_t get_notes(httpd_req_t *req) { return management_authorized(req,false)?notes_get(req):ESP_OK; }
+static esp_err_t save_notes(httpd_req_t *req) { return management_authorized(req,true)?notes_save(req):ESP_OK; }
+static esp_err_t identify_device(httpd_req_t *req)
+{
+    if (!management_authorized(req,true)) return ESP_OK;
+    if (req->content_len) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Empty body required");
+    bridge_identify(20);
+    return httpd_resp_sendstr(req,"Identify LED blinking rapidly for 20 seconds. Telemetry remains active.");
+}
+static esp_err_t get_network(httpd_req_t *req) { return management_authorized(req,false)?management_network_get(req):ESP_OK; }
+static esp_err_t save_network(httpd_req_t *req)
+{
+    if (!management_authorized(req,true)) return ESP_OK;
+    bool restart=false;
+    esp_err_t result=management_network_save(req,&restart); schedule_restart(restart); return result;
+}
+static esp_err_t get_backup(httpd_req_t *req) { return management_authorized(req,false)?management_backup(req):ESP_OK; }
+static esp_err_t restore_backup(httpd_req_t *req)
+{
+    if (!management_authorized(req,true)) return ESP_OK;
+    bool restart=false;
+    esp_err_t result=management_restore(req,&restart); schedule_restart(restart); return result;
+}
+
 void settings_web_start(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size = 8192;
     config.max_open_sockets = 3;
-    config.max_uri_handlers = 10;
+    config.max_uri_handlers = 20;
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 3;
     httpd_handle_t server;
     ESP_ERROR_CHECK(httpd_start(&server, &config));
     const httpd_uri_t routes[] = {
+        {.uri="/api/notes", .method=HTTP_GET, .handler=get_notes},
+        {.uri="/api/notes", .method=HTTP_POST, .handler=save_notes},
+        {.uri="/api/identify", .method=HTTP_POST, .handler=identify_device},
+        {.uri="/api/network-policy", .method=HTTP_GET, .handler=get_network},
+        {.uri="/api/network-policy", .method=HTTP_POST, .handler=save_network},
+        {.uri="/api/backup", .method=HTTP_GET, .handler=get_backup},
+        {.uri="/api/restore", .method=HTTP_POST, .handler=restore_backup},
         {.uri="/", .method=HTTP_GET, .handler=index_page},
         {.uri="/api/identity", .method=HTTP_GET, .handler=get_identity},
         {.uri="/api/name", .method=HTTP_POST, .handler=change_device_name},

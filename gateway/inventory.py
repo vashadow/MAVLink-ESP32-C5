@@ -1,6 +1,7 @@
 """Server-owned inventory drafts, private credentials and explicit runtime application."""
 import copy
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -209,6 +210,22 @@ class InventoryManager:
             self._check_revision(expected)
             atomic_json(self.draft_path, self.active)
             return self.inventory()
+
+    def identify(self, identity):
+        with self.lock:
+            self._require_open()
+            if self.updates.busy:raise ConflictError('Wait for firmware updates before identifying a device.')
+            device=next((d for d in load_devices(self.path) if d['id']==identity),None)
+            if not device:raise InventoryError('Choose an active inventory device.')
+            conn=http.client.HTTPConnection(device['host'],device['port'],timeout=3)
+            try:
+                conn.request('POST','/api/identify',body=b'',headers={'X-Bridge-Key':device['_key']})
+                response=conn.getresponse();response.read(1024)
+                if response.status!=200:raise InventoryError('Device rejected identification; check firmware and credentials.')
+            except (OSError,http.client.HTTPException):
+                raise InventoryError('Identification request could not be confirmed.') from None
+            finally:conn.close()
+            return {'identified':True,'seconds':20,'id':identity}
 
     def test(self, identity):
         with self.lock:

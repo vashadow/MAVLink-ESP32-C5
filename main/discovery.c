@@ -108,12 +108,13 @@ static void discovery_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(1000));continue;
         }
         struct sockaddr_in existing;
-        if(discovery_destination(&existing)) {vTaskDelay(pdMS_TO_TICKS(1000));continue;}
+        bool active=discovery_destination(&existing);
         portENTER_CRITICAL(&mux);uint32_t query_epoch=connection_epoch;portEXIT_CRITICAL(&mux);
         uint8_t random[16];char nonce[33];esp_fill_random(random,sizeof(random));
         for(int i=0;i<16;i++) snprintf(nonce+2*i,3,"%02x",random[i]);
-        char request[224];int size=snprintf(request,sizeof(request),"{\"magic\":\"MAVGW1\",\"nonce\":\"%s\",\"mac\":\"%s\",\"gateway\":\"%s\",\"local_port\":%d}",nonce,module_mac,gateway_id,bridge_settings.local_port);
+        char request[384];int size=snprintf(request,sizeof(request),"{\"magic\":\"MAVGW1\",\"nonce\":\"%s\",\"mac\":\"%s\",\"gateway\":\"%s\",\"local_port\":%d,\"device_name\":\"%s\",\"hostname\":\"%s\"}",nonce,module_mac,enabled&&!active?gateway_id:"",bridge_settings.local_port,settings_device_name(),settings_hostname());
         sendto(sock,request,size,0,(struct sockaddr*)&broadcast,sizeof(broadcast));
+        if (active || !enabled) { vTaskDelay(pdMS_TO_TICKS(15000+(esp_random()%2000))); continue; }
         for(int attempt=0;attempt<2;attempt++) {
             char buffer[512];struct sockaddr_in source;socklen_t source_size=sizeof(source);
             int got=recvfrom(sock,buffer,sizeof(buffer)-1,0,(struct sockaddr*)&source,&source_size);
@@ -156,5 +157,5 @@ static void discovery_task(void *arg)
 
 void discovery_start(void)
 {
-    if(enabled) configASSERT(xTaskCreate(discovery_task,"gateway_discovery",6144,NULL,2,NULL)==pdPASS);
+    configASSERT(xTaskCreate(discovery_task,"gateway_discovery",6144,NULL,2,NULL)==pdPASS);
 }

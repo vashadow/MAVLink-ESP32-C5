@@ -131,7 +131,9 @@ def make_server(fleet, port=8090, management=None, read_only=False, simulation=F
                 if not isinstance(body, dict):
                     raise InventoryError('Invalid request.')
                 path = self.path.split('?', 1)[0]
-                if path == '/api/v1/discovery/enable':
+                if path == '/api/v1/device/identify':
+                    result = management.identify(body.get('id'))
+                elif path == '/api/v1/discovery/enable':
                     result = management.discovery.enable(body.get('enabled'))
                 elif path == '/api/v1/discovery/pair':
                     result = management.discovery.pair(body.get('id'))

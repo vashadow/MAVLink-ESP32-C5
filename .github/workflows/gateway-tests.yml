@@ -29,3 +29,7 @@ jobs:
           build/test-device-name
           cc -std=c11 -Wall -Wextra -Werror -I main tests/test_link_health.c -o build/test-link-health
           build/test-link-health
+          cc -std=c11 -Wall -Wextra -Werror -I main tests/test_feature_policy.c -o build/test-feature-policy
+          build/test-feature-policy
+      - name: Test device UI save and restore behavior
+        run: node tests/test_device_ui.js

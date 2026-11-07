@@ -41,6 +41,19 @@ class DiscoveryTests(unittest.TestCase):
         self.assertNotEqual(expected,proof('wrong-key','a'*32,'001122334455',self.discovery.gateway_id,'127.0.0.1',14600,14610))
         self.assertNotEqual(expected,proof('test-device-password','b'*32,'001122334455',self.discovery.gateway_id,'127.0.0.1',14600,14610))
 
+    def test_named_announcements_are_bounded_and_remain_unverified(self):
+        named=dict(self.request,gateway='',device_name='ShowDrone2',hostname='showdrone2')
+        self.assertIsNone(self.discovery.response(json.dumps(named).encode(),('127.0.0.1',12345)))
+        candidate=self.discovery.snapshot()['candidates'][0]
+        self.assertEqual(candidate['device_name'],'ShowDrone2')
+        self.assertEqual(candidate['hostname'],'showdrone2')
+        self.assertEqual(self.discovery.pairs,{'one':'001122334455'})
+        for field,value in [('device_name','<script>'),('device_name','a'*33),('hostname','wrong'),('device_name',True),('hostname',[])]:
+            with self.assertRaises(ValueError):request_fields(json.dumps(dict(named,**{field:value})).encode())
+        # Optional names never change the existing routing authentication proof.
+        named['gateway']=self.discovery.gateway_id
+        self.assertEqual(json.loads(self.discovery.response(json.dumps(named).encode(),('127.0.0.1',12345)))['hmac'],json.loads(self.discovery.response(json.dumps(self.request).encode(),('127.0.0.1',12345)))['hmac'])
+
     def test_bad_requests_bounded(self):
         for data in (b'bad',b'x'*385,b'[]',json.dumps(dict(self.request,local_port=True)).encode(),json.dumps(dict(self.request,nonce='bad')).encode()):
             with self.assertRaises(ValueError):request_fields(data)

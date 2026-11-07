@@ -5,6 +5,62 @@ Pixhawk running Skybrush ArduCopter, and a router-connected ground station.
 
 ## Status
 
+### Device management features - 0.5.0
+
+The remaining development feature list is implemented:
+
+- Configuration export/import with password-free backups by default, an explicit
+  Wi-Fi-password export option, validation preview, and one-blob profile restore.
+- A 20-second identify LED action on the device page/API and gateway dashboard.
+- Optional backup Wi-Fi, alternating connection attempts while disconnected and
+  retaining a healthy backup once connected.
+- Opt-in roaming with weak-signal duration, minimum gain, candidate confirmation,
+  scan/cooldown limits and failed-target fallback. It defaults to off.
+- Named fleet announcements, gateway filtering/review into the inventory editor,
+  and a dedicated mDNS service. Enrollment/pairing remains explicit.
+- A Notes tab with 16 KiB of UTF-8 text in separate storage, explicit save,
+  revision/conflict handling, unsaved-edit warnings and text import/export.
+
+See [device management and API details](docs/device-management.md) and the updated
+[TODO list](TODO.md). New operations manage the ESP; they do not send aircraft
+commands. The configuration backup excludes login keys, pairing and notes. The
+notes text backup is separate. Original settings stay active until a requested
+configuration restart; notes/identify do not restart the device.
+
+Bench validation (2026-11-06): both physical C5s installed and confirmed 0.5.0
+sequentially and recovered after software restart. Full-size notes on ShowDrone2
+survived save/read, a software restart, another OTA installation and another
+restart. Stale note ETags, invalid UTF-8/NUL and oversize saves were rejected.
+Original notes were restored after tests. Separate note storage initialized
+through OTA without rewriting the installed partition table.
+
+Redacted/private configuration exports, read-only restore previews, invalid
+versions/ports/SSID password retention, duplicate/deep JSON, escaped NUL and an
+actual profile restore/restart passed. Access keys stayed unchanged. ShowDrone2
+also recovered telemetry using a configured backup after an intentionally
+unavailable primary; the house router was not disabled. Enabling roaming on a
+strong link produced no scans/attempts during a 62-second check. Original primary
+Wi-Fi settings, no backup, and roaming off were restored afterward. A final
+60-second simultaneous check of both devices passed with increasing UART/UDP
+traffic, no resets and no new reported UART/UDP errors.
+
+A temporary non-routing gateway received names from both physical devices.
+Filtering and copying a candidate into the review form worked without saving or
+applying inventory. Gateway authenticated LED identification reached the selected
+device. The real gateway inventory/routing was not started or changed by this
+preview. Browser checks covered Notes and Advanced controls; a dependency-free
+UI test covers unsaved edits, newline normalization, conflict preservation, UTF-8
+byte limits and invalidation of a changed restore file.
+
+All 67 gateway regressions passed on Windows and Linux; portable UTF-8/roaming
+policy checks passed with ASan/UBSan. Firmware build and both page-script checks
+passed. Application size remains below the existing 2 MiB OTA slots, with about
+45% free. Private binaries, credentials and hardware-test logs are not published.
+
+Actual weak-signal AP handover, full router outage, range, cold power cycles,
+visual confirmation of the identify pattern and fleet-scale physical stress
+remain on the test checklist. Roaming is implemented but is not flight-qualified.
+
 ### Diagnostics and link health - 0.4.4
 
 The authenticated device status page/API and gateway now report:

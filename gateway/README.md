@@ -490,3 +490,22 @@ gateway/simulator regression suite. GitHub Actions runs it on Windows and Linux;
 hardware OTA, radio behavior and the ESP-IDF firmware build require separate checks.
 One physical drone has been tested; simulation does not establish real fleet RF
 capacity, flight safety or redundant-gateway failover.
+
+## Firmware 0.5.0 device management
+
+Monitoring now shows the active Wi-Fi profile and roaming counters. Registered
+online devices reporting management API version 1 have an Identify LED action.
+The protected local endpoint is `POST /api/v1/device/identify` with a device `id`;
+it uses the stored device key and does not send MAVLink. Firmware jobs block it.
+
+Discovery announcements now include optional device names/hostnames. The discovery
+view filters names/MACs/IPs and copies candidates into the inventory editor for
+review. It never saves, enrolls, pairs or changes routing automatically. Old
+announcements remain accepted; the HMAC endpoint-selection proof is unchanged.
+Announcements are unverified hints. Manual IP inventory remains the fallback,
+including where broadcast/mDNS cannot cross network boundaries.
+
+Notes, configuration backups/restores and network policy are available through
+the device page and its authenticated API. See
+[device management](../docs/device-management.md) for storage, credentials,
+versioning and validation limits. These features add no Python dependencies.

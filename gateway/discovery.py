@@ -22,6 +22,13 @@ def request_fields(data):
         if not isinstance(j.get(field),str) or not re.fullmatch('[0-9a-f]{'+str(length)+'}',j[field]):raise ValueError('Invalid field')
     if j.get('gateway')!='' and (not isinstance(j.get('gateway'),str) or not re.fullmatch('[0-9a-f]{32}',j['gateway'])):raise ValueError('Invalid gateway')
     if type(j.get('local_port')) is not int or not 1024<=j['local_port']<=65535:raise ValueError('Invalid port')
+    for field in ('device_name','hostname'):
+        value=j.get(field,'')
+        if value and (not isinstance(value,str) or not re.fullmatch(r'[A-Za-z](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?',value)):
+            raise ValueError('Invalid device name')
+        if not isinstance(value,str):raise ValueError('Invalid device name')
+    if j.get('hostname') and j.get('device_name') and j['hostname']!=j['device_name'].lower():
+        raise ValueError('Inconsistent hostname')
     return j
 
 
@@ -134,7 +141,7 @@ class GatewayDiscovery:
     def response(self,data,source):
         j=request_fields(data)
         with self.lock:
-            self.candidates[j['mac']]={'mac':j['mac'],'host':source[0],'local_port':j['local_port'],'last_seen':utc_now(),'_time':time.monotonic()}
+            self.candidates[j['mac']]={'mac':j['mac'],'device_name':j.get('device_name',''),'hostname':j.get('hostname',''),'host':source[0],'local_port':j['local_port'],'last_seen':utc_now(),'_time':time.monotonic()}
             if len(self.candidates)>100:del self.candidates[min(self.candidates,key=lambda x:self.candidates[x]['_time'])]
             identity=next((k for k,v in self.pairs.items() if v==j['mac']),None)
         if j['gateway']!=self.gateway_id or not identity:return None
