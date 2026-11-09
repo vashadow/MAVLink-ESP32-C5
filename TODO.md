@@ -38,4 +38,5 @@ Keep aircraft testing/control in ground-station or gateway tools. The ESP web
 page/API manage the telemetry device, with the explicit guarded FC reboot
 maintenance action added in 0.5.2.
 
-- [ ] Install 0.5.2 and bench-verify FC reboot, heartbeat recovery and boot-time confirmation.
+- [x] Install 0.5.2 on both devices and confirm OTA, telemetry and settings/notes preservation.
+- [ ] Bench-verify FC reboot, heartbeat recovery and boot-time confirmation.

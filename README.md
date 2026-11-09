@@ -15,8 +15,11 @@ shows acknowledgement and confirms reboot only after controller boot time resets
 and a new heartbeat arrives. Missing SYSTEM_TIME or an ESP power interruption can
 leave the result unconfirmed; check the controller rather than assuming success.
 
-Protocol and UI tests pass; physical installation and bench reboot verification
-are still pending. Installing 0.5.2 is required to use this button.
+Protocol and UI tests pass. Both ShowDrone1 and ShowDrone2 were updated sequentially
+to 0.5.2 on 2026-11-09: valid/confirmed OTA slots, growing UART RX and successful
+UDP TX counters, fresh FC heartbeats, and unchanged settings, network policy and
+notes. The served page includes the reboot button. Actual FC reboot and cold
+power-cycle verification are still pending; no FC reboot command was sent.
 
 ### Access-key keyboard shortcut - 0.5.1
 
