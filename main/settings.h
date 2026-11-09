@@ -56,3 +56,6 @@ void bridge_get_stats(bridge_stats_t *stats);
 void bridge_link_status(cJSON *status);
 bool bridge_in_recovery(void);
 void settings_web_start(void);
+
+void bridge_fc_status(cJSON *status);
+const char *bridge_fc_reboot(unsigned target);

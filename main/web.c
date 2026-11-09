@@ -139,6 +139,7 @@ static esp_err_t get_status(httpd_req_t *req)
     bridge_ota_note_status();
     bridge_ota_status(j);
     bridge_link_status(j);
+    bridge_fc_status(j);
     cJSON_AddNumberToObject(j,"local_port",bridge_settings.local_port);
     discovery_status(j);
     destinations_status(j);
@@ -353,6 +354,29 @@ static esp_err_t identify_device(httpd_req_t *req)
     bridge_identify(20);
     return httpd_resp_sendstr(req,"Identify LED blinking rapidly for 20 seconds. Telemetry remains active.");
 }
+static esp_err_t reboot_flight_controller(httpd_req_t *req)
+{
+    if (!management_authorized(req,true)) return ESP_OK;
+    char body[65]={0}, type[48];
+    if (req->content_len<=0 || req->content_len>64 ||
+        httpd_req_get_hdr_value_str(req,"Content-Type",type,sizeof(type))!=ESP_OK || strcmp(type,"application/json"))
+        return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Expected JSON with system_id.");
+    int used=0;
+    while (used<req->content_len) {
+        int n=httpd_req_recv(req,body+used,req->content_len-used);
+        if (n<=0) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Incomplete request.");
+        used+=n;
+    }
+    cJSON *j=cJSON_ParseWithLengthOpts(body,used+1,NULL,true);
+    int target=0;
+    bool valid=j && cJSON_IsObject(j) && cJSON_GetArraySize(j)==1 &&
+        int_field(j,"system_id",&target) && target>=1 && target<=255;
+    cJSON_Delete(j);
+    if (!valid || memchr(body,0,used)) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid system_id.");
+    const char *error=bridge_fc_reboot(target);
+    if (error) { httpd_resp_set_status(req,"409 Conflict"); return httpd_resp_sendstr(req,error); }
+    return httpd_resp_sendstr(req,"Reboot command sent once. Watch flight-controller status for acknowledgement and recovery.");
+}
 static esp_err_t get_network(httpd_req_t *req) { return management_authorized(req,false)?management_network_get(req):ESP_OK; }
 static esp_err_t save_network(httpd_req_t *req)
 {
@@ -395,6 +419,7 @@ void settings_web_start(void)
         {.uri="/api/access-key", .method=HTTP_POST, .handler=change_access_key},
         {.uri="/api/firmware", .method=HTTP_POST, .handler=upload_firmware},
         {.uri="/api/gateway", .method=HTTP_POST, .handler=pair_gateway},
+        {.uri="/api/fc/reboot", .method=HTTP_POST, .handler=reboot_flight_controller},
         {.uri="/api/reboot", .method=HTTP_POST, .handler=reboot_module},
     };
     for (size_t i = 0; i < sizeof(routes)/sizeof(routes[0]); i++)

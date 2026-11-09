@@ -1,4 +1,6 @@
 #include "ota.h"
+#include "fc_control.h"
+#include "freertos/semphr.h"
 #include "diagnostics.h"
 #include "link_health.h"
 #include "wifi_policy.h"
@@ -27,7 +29,7 @@
 #include "nvs_flash.h"
 #include "mdns.h"
 
-// Transparent transport: never decode, rewrite, or originate MAVLink frames.
+// Forwarded transport stays unchanged. Explicit maintenance requests may originate a reboot command.
 #define FC_UART UART_NUM_1
 #define FC_TX 11
 #define FC_RX 12
@@ -37,6 +39,8 @@
 static EventGroupHandle_t bridge_events;
 static const char *TAG = "bridge";
 static int udp_socket;
+static SemaphoreHandle_t fc_lock;
+static fc_control_t fc;
 static atomic_bool recovery, management_paused;
 static atomic_uint identify_until_ms, wifi_profile, wifi_profile_switches, roam_scans, roam_attempts, roam_scan_errors;
 void bridge_identify(unsigned seconds) { atomic_store(&identify_until_ms, (uint32_t)(esp_timer_get_time()/1000)+seconds*1000); }
@@ -90,6 +94,41 @@ void bridge_link_status(cJSON *j)
         if (atomic_load(&activity_seen[i])) { uint32_t last = atomic_load(&last_activity_ms[i]); age = (uint32_t)(now_ms() - last); }
         cJSON_AddNumberToObject(j, age_names[i], age);
     }
+}
+
+void bridge_fc_status(cJSON *j)
+{
+    xSemaphoreTake(fc_lock,portMAX_DELAY);
+    uint32_t now=now_ms();
+    const char *blocked=fc_blocked(&fc,now);
+    cJSON_AddNumberToObject(j,"fc_system_id",fc.system);
+    cJSON_AddNumberToObject(j,"fc_component_id",fc.component);
+    cJSON_AddNumberToObject(j,"fc_heartbeat_age_ms",fc.seen?(double)(uint32_t)(now-fc.heartbeat_at):-1);
+    cJSON_AddBoolToObject(j,"fc_armed",fc.armed);
+    cJSON_AddBoolToObject(j,"fc_reboot_allowed",!blocked && !atomic_load(&management_paused));
+    cJSON_AddBoolToObject(j,"fc_reboot_pending",fc.active);
+    cJSON_AddStringToObject(j,"fc_reboot_blocked",atomic_load(&management_paused)?"Firmware update in progress.":blocked?blocked:"");
+    cJSON_AddStringToObject(j,"fc_reboot_status",fc.result?fc.result:"No reboot requested.");
+    if (fc.ack_seen) cJSON_AddNumberToObject(j,"fc_reboot_ack",fc.ack);
+    xSemaphoreGive(fc_lock);
+}
+const char *bridge_fc_reboot(unsigned target)
+{
+    xSemaphoreTake(fc_lock,portMAX_DELAY);
+    const char *error=atomic_load(&management_paused)?"Firmware update in progress.":fc_blocked(&fc,now_ms());
+    if (!error && target!=fc.system) error="Flight-controller identity changed. Refresh status and confirm again.";
+    if (!error) {
+        uint8_t packet[41];
+        size_t size=fc_reboot(&fc,target,now_ms(),packet);
+        int written=size?uart_write_bytes(FC_UART,packet,size):0;
+        if (written>0) { atomic_fetch_add(&uart_tx_bytes,written); activity(1); }
+        if (written!=(int)size || !size) {
+            atomic_fetch_add(&uart_tx_errors,1); fc.active=false;
+            fc.result="UART write failed; reboot outcome unknown. No retry was sent."; error=fc.result;
+        }
+    }
+    xSemaphoreGive(fc_lock);
+    return error;
 }
 
 static void link_sampler(void *arg)
@@ -364,6 +403,9 @@ static void uart_to_udp(void *arg)
     for (;;) {
         int count = uart_read_bytes(FC_UART, buffer, sizeof(buffer), pdMS_TO_TICKS(10));
         if (count <= 0) continue;
+        xSemaphoreTake(fc_lock,portMAX_DELAY);
+        fc_observe(&fc,buffer,count,now_ms());
+        xSemaphoreGive(fc_lock);
         atomic_fetch_add(&uart_rx_bytes, count);
         activity(0);
         xEventGroupSetBits(bridge_events, UART_ACTIVITY);
@@ -418,7 +460,10 @@ static void udp_to_uart(void *arg)
         }
         if (!allowed) atomic_fetch_add(&udp_rejected_host_drops, 1);
         if (allowed && count > 0) {
+            xSemaphoreTake(fc_lock,portMAX_DELAY);
+            fc_uplink(&fc,buffer,count);
             int written = uart_write_bytes(FC_UART, buffer, count);
+            xSemaphoreGive(fc_lock);
             if (written > 0) { atomic_fetch_add(&uart_tx_bytes, written); activity(1); }
             if (written != count) { atomic_fetch_add(&uart_tx_errors, 1); ESP_LOGW(TAG, "UART TX incomplete"); }
         }
@@ -427,6 +472,8 @@ static void udp_to_uart(void *arg)
 
 void app_main(void)
 {
+    fc_lock=xSemaphoreCreateMutex();
+    configASSERT(fc_lock);
     bridge_events = xEventGroupCreate();
     configASSERT(bridge_events);
     gpio_config_t led = {

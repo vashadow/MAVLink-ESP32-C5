@@ -34,5 +34,8 @@ disabled after testing; original network settings and notes were restored.
   Isolated unavailable-primary to working-backup fallback has passed.
 - [ ] Cold power-cycle verification of each new firmware release.
 
-Keep aircraft commands/testing in ground-station or gateway tools. The ESP web
-page and API manage the telemetry device.
+Keep aircraft testing/control in ground-station or gateway tools. The ESP web
+page/API manage the telemetry device, with the explicit guarded FC reboot
+maintenance action added in 0.5.2.
+
+- [ ] Install 0.5.2 and bench-verify FC reboot, heartbeat recovery and boot-time confirmation.

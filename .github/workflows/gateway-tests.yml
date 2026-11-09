@@ -31,5 +31,13 @@ jobs:
           build/test-link-health
           cc -std=c11 -Wall -Wextra -Werror -I main tests/test_feature_policy.c -o build/test-feature-policy
           build/test-feature-policy
+      - name: Test flight-controller reboot protocol without hardware
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install pymavlink==2.4.50
+          python tests/test_fc_control.py fixtures build/test-fc-fixtures.bin
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I main tests/test_fc_control.c main/fc_control.c -o build/test-fc-control
+          build/test-fc-control build/test-fc-fixtures.bin
+          python tests/test_fc_control.py verify build/test-fc-command.bin
       - name: Test device UI save and restore behavior
         run: node tests/test_device_ui.js

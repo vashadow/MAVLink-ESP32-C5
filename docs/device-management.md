@@ -1,7 +1,7 @@
-# Device management API (firmware 0.5.0)
+# Device management API (firmware 0.5.2)
 
 All endpoints below require the existing `X-Bridge-Key` header. They manage the
-ESP32 telemetry device; none sends aircraft commands. Status reports
+ESP32 telemetry device, except the explicit flight-controller reboot below. Status reports
 `management_api_version: 1`. The public `/api/identity` response stays limited to
 device names. Existing settings/firmware/pairing endpoints remain available.
 
@@ -144,3 +144,34 @@ simulator write blocking. Physical validation results are recorded in README.md.
 Roaming decisions are not a substitute for a controlled moving/weak-signal AP
 handover test. Cold power-cycle, range, full router outage and fleet-scale load
 tests require the physical test setup and remain tracked in TODO.md.
+
+## Flight-controller reboot (0.5.2)
+
+`POST /api/fc/reboot` requires the device access key, JSON content type and exactly
+`{"system_id":2}` (replace 2 with the observed FC ID). No broadcast target is
+accepted. The server rechecks a CRC-valid UART heartbeat no older than 3 seconds,
+disarmed state, stable identity, no incomplete GCS frame, no update/restart in
+progress and no existing request. Multiple autopilot IDs latch a block until ESP
+restart. Signed heartbeat links are blocked: this device has no MAVLink signing
+key. These are heartbeat-based maintenance guards, not independent proof of
+physical safety; use only while disarmed on the bench.
+
+The one-shot command is MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN (246), param1=1,
+remaining parameters=0, targeting the detected autopilot component 1. Its source
+is system 255, component 191; restrictive FC source/signing policies may reject
+it. Normal relayed bytes remain unchanged and UART writes are serialized.
+No heartbeat, arm/disarm command, forced reboot or automatic retry is originated.
+An authenticated direct HTTP request is independent of gateway app access settings.
+
+Status adds `fc_system_id`, `fc_component_id`, `fc_heartbeat_age_ms`, `fc_armed`,
+`fc_reboot_allowed`, `fc_reboot_blocked`, `fc_reboot_pending`, `fc_reboot_status`
+and optional numeric `fc_reboot_ack`. Acknowledgement does not prove reboot.
+Confirmation requires a subsequent heartbeat and a SYSTEM_TIME boot counter reset
+to below 65 seconds. Without prior SYSTEM_TIME, after a counter wrap, or when those
+messages are absent, the 60-second request times out unconfirmed. Heartbeat
+interruption/recovery is reported separately. Requests have a minimum 10-second
+cooldown. Outcome history is RAM-only: if FC telemetry power also restarts the
+ESP, reconnect and inspect FC uptime; the ESP cannot retain a confirmed outcome.
+
+The UI requires confirmation identifying the device name and FC system ID.
+Unit tests use simulated wire frames only; physical reboot validation is pending.

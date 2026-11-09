@@ -5,6 +5,19 @@ Pixhawk running Skybrush ArduCopter, and a router-connected ground station.
 
 ## Status
 
+### Flight-controller reboot - 0.5.2
+
+Advanced now has a **Reboot flight controller** button separate from the ESP32
+restart. It requires a fresh, disarmed ArduPilot/PX4 heartbeat, explicit confirmation,
+and an unchanged system ID. Stale, armed, ambiguous and signed links are blocked.
+One targeted MAVLink command is sent; it is never automatically retried. Status
+shows acknowledgement and confirms reboot only after controller boot time resets
+and a new heartbeat arrives. Missing SYSTEM_TIME or an ESP power interruption can
+leave the result unconfirmed; check the controller rather than assuming success.
+
+Protocol and UI tests pass; physical installation and bench reboot verification
+are still pending. Installing 0.5.2 is required to use this button.
+
 ### Access-key keyboard shortcut - 0.5.1
 
 Press Enter in the device access-key field to connect. The Connect button remains
@@ -28,7 +41,7 @@ The remaining development feature list is implemented:
   revision/conflict handling, unsaved-edit warnings and text import/export.
 
 See [device management and API details](docs/device-management.md) and the updated
-[TODO list](TODO.md). New operations manage the ESP; they do not send aircraft
+[TODO list](TODO.md). The 0.5.0 operations manage the ESP; they do not send aircraft
 commands. The configuration backup excludes login keys, pairing and notes. The
 notes text backup is separate. Original settings stay active until a requested
 configuration restart; notes/identify do not restart the device.
