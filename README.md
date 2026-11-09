@@ -5,6 +5,12 @@ Pixhawk running Skybrush ArduCopter, and a router-connected ground station.
 
 ## Status
 
+### Access-key keyboard shortcut - 0.5.1
+
+Press Enter in the device access-key field to connect. The Connect button remains
+available; both use the same connection action. Held Enter and text-composition
+events do not submit repeatedly. Installing 0.5.1 is required for this page change.
+
 ### Device management features - 0.5.0
 
 The remaining development feature list is implemented:
